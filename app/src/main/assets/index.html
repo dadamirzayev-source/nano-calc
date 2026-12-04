@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nano-calc</title>
+<style>
+/* VOICE: деловой инструмент монтажника — быстрый, чёткий, без украшений
+   IDEA: смета-наряд на объект, как бланк из папки установщика
+   PICTURE: живой итог крупно, рядом с формой; снизу на телефоне
+   COLOUR and TYPE: глубокий графит-синий, белые карточки, красный «REC» акцент; Golos Text
+   LAYOUT: вкладки Расчёт / История / Цены; форма в одну колонку + итоговая панель */
+:root{color-scheme:light dark;--bg:light-dark(#eef1f5,#0c1118);--card:light-dark(#fff,#151c26);--ink:light-dark(#121823,#e8edf4);--mut:light-dark(#5d6878,#93a0b2);--line:light-dark(#dde3ea,#263142);--pri:light-dark(#163a6b,#6aa3ff);--deep:#0f1d33;--rec:#e5322d;--ok:light-dark(#0b7a4b,#4fd39a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Golos Text",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{margin:0;line-height:1.1;text-wrap:balance}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--pri);outline-offset:2px}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{background:var(--deep);color:#fff;padding:14px max(4vw,14px) 0}
+.brand{display:flex;align-items:center;gap:10px;max-width:1180px;margin:0 auto}
+.brand h1{font-size:22px;font-weight:800;letter-spacing:.01em}
+.logo{flex:none;border-radius:9px;box-shadow:0 0 0 1px #ffffff22}
+.sync{margin-left:auto;font-size:13px;color:#a9b6c8}
+.tabs{display:flex;gap:4px;max-width:1180px;margin:12px auto 0;overflow-x:auto}
+.tabs button{flex:none;border:0;background:none;color:#b9c5d6;padding:12px 16px;min-height:44px;border-radius:10px 10px 0 0;font-weight:600}
+.tabs button[aria-selected=true]{background:var(--bg);color:var(--ink)}
+</style>
+<header class="top">
+  <div class="brand"><svg aria-hidden="true" class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="34" height="34"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1E3D6E"/><stop offset="1" stop-color="#0B1629"/></linearGradient></defs><rect width="108" height="108" rx="24" fill="url(#g)"/><g transform="translate(54 54) scale(.86) translate(-56 -55)"><path d="M28.5,50 L31.5,50 A2.5,2.5 0 0 1 34,52.5 L34,71.5 A2.5,2.5 0 0 1 31.5,74 L28.5,74 A2.5,2.5 0 0 1 26,71.5 L26,52.5 A2.5,2.5 0 0 1 28.5,50 Z" fill="#8FA3BD"/><path d="M33,59 L43,64.24 L48.17,65.7 L47.2,70.06 L33,65 Z" fill="#8FA3BD"/><path d="M41.64,47.75 L64.92,41.94 A8,8 0 0 1 74.62,47.77 L76.07,53.59 A8,8 0 0 1 70.25,63.29 L46.96,69.09 A8,8 0 0 1 37.26,63.27 L35.81,57.44 A8,8 0 0 1 41.64,47.75 Z" fill="#B9C6D8"/><path d="M40.91,44.84 L64.2,39.03 A8,8 0 0 1 73.89,44.86 L75.1,49.71 A8,8 0 0 1 69.28,59.41 L45.99,65.21 A8,8 0 0 1 36.29,59.38 L35.08,54.53 A8,8 0 0 1 40.91,44.84 Z" fill="#F4F7FB"/><path d="M40.91,46.9 L63.23,41.33 A1.5,1.5 0 0 1 65.04,42.42 L65.04,42.42 A1.5,1.5 0 0 1 63.95,44.24 L41.63,49.81 A1.5,1.5 0 0 1 39.82,48.71 L39.82,48.71 A1.5,1.5 0 0 1 40.91,46.9 Z" fill="#FFFFFF"/><path d="M69.29,34.67 L75.12,33.22 A4,4 0 0 1 79.96,36.13 L84.8,55.53 A4,4 0 0 1 81.89,60.38 L76.07,61.83 A4,4 0 0 1 71.22,58.92 L66.38,39.52 A4,4 0 0 1 69.29,34.67 Z" fill="#D6DFEA"/><path d="M69.9,46.8 A8.6,8.6 0 1 1 87.1,46.8 A8.6,8.6 0 1 1 69.9,46.8 Z" fill="#0F1D33"/><path d="M72.9,46.8 A5.6,5.6 0 1 1 84.1,46.8 A5.6,5.6 0 1 1 72.9,46.8 Z" fill="#2F6FD6"/><path d="M75.9,46.8 A2.6,2.6 0 1 1 81.1,46.8 A2.6,2.6 0 1 1 75.9,46.8 Z" fill="#0B1A33"/><path d="M78.42,44.23 A1.3,1.3 0 1 1 81.02,44.23 A1.3,1.3 0 1 1 78.42,44.23 Z" fill="#FFFFFF"/><path d="M42.67,54.05 A2.6,2.6 0 1 1 47.87,54.05 A2.6,2.6 0 1 1 42.67,54.05 Z" fill="#E5322D"/></g></svg><h1>Nano-calc</h1><span class="sync" id="sync">Загрузка…</span></div>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="calc" aria-selected="true">Расчёт</button>
+    <button role="tab" data-tab="hist" aria-selected="false">История <span id="hcount"></span></button>
+    <button role="tab" data-tab="price" aria-selected="false">Настройки</button>
+  </nav>
+</header>
+
+<style>
+main{max-width:1180px;margin:0 auto;padding:18px max(4vw,14px) 120px}
+.view[hidden]{display:none}
+.calc{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:20px;align-items:start}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.card+.card{margin-top:14px}
+.card h2{font-size:17px;margin-bottom:12px}
+.fld{display:grid;gap:4px;margin-bottom:10px}
+.fld label,.lbl{font-size:13px;color:var(--mut);font-weight:500}
+input,select{width:100%;min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);font-size:16px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) 112px;gap:8px;align-items:end;padding:10px 0;border-top:1px solid var(--line)}
+.row:first-of-type{border-top:0}
+.row .lbl{grid-column:1/-1;display:flex;justify-content:space-between}
+.row .lbl b{color:var(--ink);font-weight:600}
+.qty{display:grid;grid-template-columns:36px minmax(0,1fr) 36px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg)}
+.qty button{border:0;background:none;font-size:20px;min-height:44px}
+.qty input{border:0;border-radius:0;text-align:center;padding:0;background:none}
+.svc{display:flex;justify-content:space-between;gap:10px;padding:12px;border-radius:10px;background:light-dark(#f2f6fb,#1b2533);margin-top:6px}
+.sum{position:sticky;top:12px;background:var(--deep);color:#fff;border-radius:16px;padding:18px;border:0}
+.sum .lbl{color:#a9b6c8}
+.big{font-size:clamp(36px,7vw,52px);font-weight:800;line-height:1.05;margin:4px 0 12px}
+.lines{font-size:14px;border-top:1px solid #ffffff22;padding-top:10px;max-height:300px;overflow:auto}
+.lines div{display:flex;justify-content:space-between;gap:10px;padding:3px 0}
+.lines span:first-child{color:#c9d3e0}
+.tot{border-top:1px solid #ffffff22;margin-top:8px;padding-top:8px;font-size:15px}
+.tot div{display:flex;justify-content:space-between;padding:2px 0}
+.disc{color:#ff8a86}
+.btns{display:grid;gap:8px;margin-top:14px}
+.b{min-height:46px;border-radius:11px;border:1px solid var(--line);background:var(--card);font-weight:600;padding:8px 14px}
+.b.p{background:var(--rec);border-color:var(--rec);color:#fff}
+.b.g{background:#ffffff14;border-color:#ffffff30;color:#fff}
+.mbar{display:none}
+@media(max-width:860px){
+ .calc{grid-template-columns:minmax(0,1fr)}
+ .sum{position:static}
+ .mbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--deep);color:#fff;padding:10px 14px calc(10px + env(safe-area-inset-bottom));gap:10px;align-items:center;box-shadow:0 -6px 20px #0004}
+ .mbar .num{font-size:22px;font-weight:800;margin-right:auto}
+ .mbar .b{min-height:44px}
+}
+</style>
+<main>
+<section class="view" id="v-calc">
+ <div class="calc">
+  <div>
+   <div class="card">
+    <h2>Объект</h2>
+    <div class="fld"><label for="obj">Название объекта</label><input id="obj" placeholder="Например: Магазин «Чорсу», ул. Навои 12"></div>
+    <div class="two">
+     <div class="fld"><label for="cli">Клиент</label><input id="cli" placeholder="Имя"></div>
+     <div class="fld"><label for="tel">Телефон</label><input id="tel" inputmode="tel" placeholder="+998"></div>
+    </div>
+   </div>
+   <div class="card"><h2>Оборудование</h2><div id="rows"></div></div>
+   <div class="card">
+    <h2>Кабель, работа, скидка</h2>
+    <div class="two">
+     <div class="fld"><label for="c5">Кабель Cat5, метров</label><input id="c5" type="number" min="0" inputmode="decimal" value="0"></div>
+     <div class="fld"><label for="c6">Кабель Cat6, метров</label><input id="c6" type="number" min="0" inputmode="decimal" value="0"></div>
+    </div>
+    <div class="svc"><span>Услуга: <b id="svcN">0</b> камер × <b class="num" id="svcR">$10</b></span><b class="num" id="svcT">$0</b></div>
+    <div class="two" style="margin-top:12px">
+     <div class="fld"><label for="dsc">Скидка, %</label><input id="dsc" type="number" min="0" max="100" inputmode="decimal" value="0"></div>
+     <div class="fld"><label for="note">Примечание</label><input id="note" placeholder="Необязательно"></div>
+    </div>
+   </div>
+  </div>
+  <aside class="card sum" aria-live="polite">
+   <div class="lbl">Итого к оплате</div>
+   <div class="big num" id="total">$0</div>
+   <div class="lines" id="lines"></div>
+   <div class="tot" id="tots"></div>
+   <div class="btns">
+    <button class="b p" id="bSave">Сохранить в историю</button>
+    <button class="b g" id="bQuote">Прайс-лист клиенту</button>
+    <button class="b g" id="bNew">Новый расчёт</button>
+   </div>
+  </aside>
+ </div>
+</section>
+
+<style>
+.hhead{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
+.hhead h2{font-size:26px;margin-right:auto}
+.hhead input{max-width:320px}
+.hl{display:grid;gap:10px}
+.hi{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 14px;align-items:center}
+.hi h3{font-size:17px}
+.hi .m{font-size:13px;color:var(--mut)}
+.hi .num{font-size:20px;font-weight:800;text-align:right}
+.hi .acts{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap}
+.hi .acts .b{min-height:40px;font-size:14px}
+.empty{text-align:center;color:var(--mut);padding:40px 10px}
+</style>
+<section class="view" id="v-hist" hidden>
+ <div class="hhead"><h2>История смет</h2><input id="hq" type="search" placeholder="Поиск по объекту или клиенту"></div>
+ <div class="hl" id="hlist"></div>
+</section>
+
+<style>
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:14px}
+.pi{display:grid;grid-template-columns:minmax(0,1fr) 96px 40px;gap:6px;margin-bottom:6px}
+.pi button{border:0;background:none;font-size:20px;color:var(--mut);min-height:44px}
+.af{display:grid;grid-template-columns:minmax(0,1fr) 96px;gap:6px;padding-top:10px;margin-top:8px;border-top:1px solid var(--line)}.af .add{grid-column:1/-1;border-style:solid;background:var(--pri);color:light-dark(#fff,#0c1118)}.pe{font-size:14px;color:var(--mut);padding:6px 0 4px}
+.add{border:1px dashed var(--line);background:none;border-radius:10px;min-height:42px;width:100%;color:var(--pri);font-weight:600}
+.bk{margin-top:14px}.bkb{display:flex;flex-wrap:wrap;gap:8px}.bkb label{display:inline-flex;align-items:center}#imF{position:absolute;width:1px;height:1px;opacity:0}
+.paste{margin-top:12px}.paste summary{cursor:pointer;color:var(--pri);font-weight:600;min-height:44px;display:flex;align-items:center}.paste textarea{width:100%;font:14px/1.4 inherit;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);margin-bottom:8px}
+#imBox{margin-top:14px;padding:12px;border-radius:10px;background:light-dark(#f2f6fb,#1b2533)}#imSum{margin:0 0 10px;font-weight:600}
+.hint{font-size:13px;color:var(--mut);margin:0 0 14px}
+</style>
+<section class="view" id="v-price" hidden>
+ <div class="hhead"><h2>Настройки: товары и цены</h2></div>
+ <p class="hint">Добавьте свои товары в каждую категорию: название и цена в $. Они сразу появятся в списках выбора на вкладке «Расчёт». Названия и цены можно править прямо в списке, × удаляет товар. Не забудьте указать цену кабеля за метр внизу.</p>
+ <div class="pgrid" id="pgrid"></div>
+ <div class="card bk">
+  <h2>Резервная копия: импорт и экспорт</h2>
+  <p class="hint">Экспорт сохраняет в один файл все товары, цены и историю смет. Храните файл в Telegram «Избранное» или на Google Диске. Импорт загружает такой файл обратно — на этом или на новом телефоне.</p>
+  <div class="bkb">
+   <button class="b p" id="exF" hidden>Экспорт в файл</button>
+   <button class="b" id="exC">Копировать данные текстом</button>
+   <label class="b" for="imF">Импорт из файла</label><input type="file" id="imF" accept=".json,application/json,text/plain">
+  </div>
+  <details class="paste"><summary>Импорт из скопированного текста</summary><textarea id="imT" rows="4" placeholder="Вставьте сюда текст резервной копии"></textarea><button class="b" id="imTB">Проверить текст</button></details>
+  <div id="imBox" hidden>
+   <p id="imSum"></p>
+   <div class="bkb"><button class="b p" id="imMerge">Добавить к текущим</button><button class="b" id="imRepl">Заменить всё</button><button class="b" id="imCancel">Отмена</button></div>
+   <p class="hint" style="margin:8px 0 0">«Добавить» — новые товары и сметы добавятся, существующие останутся. «Заменить» — текущие товары, цены и история будут заменены данными из файла.</p>
+  </div>
+ </div>
+</section>
+</main>
+
+<div class="mbar"><span class="num" id="mTotal">$0</span><button class="b g" id="mQuote">Прайс</button><button class="b p" id="mSave">Сохранить</button></div>
+
+<style>
+.ov{position:fixed;inset:0;background:#0009;z-index:10;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:20px 10px}
+.ov[hidden]{display:none}
+.sheet{background:#fff;color:#121823;width:min(760px,100%);border-radius:14px;overflow:hidden}
+.qbar{display:flex;gap:8px;flex-wrap:wrap;padding:12px;background:#f2f5f9;border-bottom:1px solid #dde3ea}
+.qbar .b{background:#fff;border-color:#cfd7e2;color:#121823}
+.qbar .b.p{background:var(--rec);color:#fff;border-color:var(--rec)}
+.qbar .x{margin-left:auto}
+#qdoc{padding:22px}
+.toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#121823;color:#fff;padding:10px 16px;border-radius:10px;z-index:20;font-size:15px}
+.toast[hidden]{display:none}
+</style>
+<div class="ov" id="ov" hidden role="dialog" aria-modal="true" aria-label="Прайс-лист">
+ <div class="sheet">
+  <div class="qbar">
+   <button class="b p" id="qCopy">Копировать текст</button>
+   <button class="b" id="qSh" hidden>Отправить</button><button class="b" id="qDl" hidden>Скачать файл</button>
+   <button class="b x" id="qClose">Закрыть</button>
+  </div>
+  <div id="qdoc"></div>
+ </div>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const NA=window.NanoApp||null;
+async function copyText(t){if(NA){NA.copy(t);return}await navigator.clipboard.writeText(t)}
+async function saveFile(name,mime,data){if(NA){NA.saveFile(name,mime,data);return}if(!dl)throw 0;await dl.save({filename:name,data})}
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const money=v=>{const r=Math.round(v*100)/100;return'$'+r.toLocaleString('ru-RU',{minimumFractionDigits:r%1?2:0,maximumFractionDigits:2})};
+const num=v=>{const n=parseFloat(String(v).replace(',','.'));return isFinite(n)&&n>0?n:0};
+
+const CATS=[
+ {k:'nvr',t:'Регистраторы NVR'},{k:'cam',t:'Камеры'},{k:'hdd',t:'Жёсткие диски'},
+ {k:'psu',t:'Блоки питания'},{k:'hub',t:'HUB / свитчи'},{k:'modem',t:'Модемы'}];
+const DEF={
+ nvr:[],cam:[],hdd:[],psu:[],hub:[],modem:[],
+ c5:0,c6:0,svc:10};
+const LINES=[
+ {k:'nvr',l:'NVR',c:'nvr'},{k:'cam1',l:'Камера, тип 1',c:'cam'},{k:'cam2',l:'Камера, тип 2',c:'cam'},{k:'cam3',l:'Камера, тип 3',c:'cam'},
+ {k:'hdd',l:'Жёсткий диск',c:'hdd'},{k:'psu1',l:'Блок питания, ячейка 1',c:'psu'},{k:'psu2',l:'Блок питания, ячейка 2',c:'psu'},
+ {k:'hub',l:'HUB',c:'hub'},{k:'modem',l:'Модем',c:'modem'}];
+
+let P=JSON.parse(JSON.stringify(DEF));
+let hist=[];let curId=null;let db=null,uid=null,qcol=null,sdoc=null;
+const ls={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+
+/* ---- form rows ---- */
+function opts(c,sel){return '<option value="-1">'+((P[c]||[]).length?'— не выбрано —':'— добавьте товар в Настройках —')+'</option>'+(P[c]||[]).map((x,i)=>`<option value="${i}"${i==sel?' selected':''}>${esc(x.n)} · ${money(x.p)}</option>`).join('')}
+function buildRows(state){
+ $('rows').innerHTML=LINES.map(L=>{const s=state?.[L.k]||{i:-1,q:0};
+  return `<div class="row" data-k="${L.k}"><div class="lbl"><span>${L.l}</span><b class="num" id="s-${L.k}"></b></div>
+  <select id="t-${L.k}" aria-label="${L.l}: тип">${opts(L.c,s.i)}</select>
+  <div class="qty"><button type="button" data-d="-1" aria-label="Меньше">−</button><input id="q-${L.k}" type="number" min="0" inputmode="numeric" value="${s.q||0}" aria-label="${L.l}: количество"><button type="button" data-d="1" aria-label="Больше">+</button></div></div>`}).join('');
+}
+function readForm(){
+ const r={};LINES.forEach(L=>{r[L.k]={i:+$('t-'+L.k).value,q:num($('q-'+L.k).value)}});
+ return{obj:$('obj').value.trim(),cli:$('cli').value.trim(),tel:$('tel').value.trim(),note:$('note').value.trim(),c5:num($('c5').value),c6:num($('c6').value),dsc:Math.min(100,num($('dsc').value)),rows:r};
+}
+function fillForm(f){
+ $('obj').value=f?.obj||'';$('cli').value=f?.cli||'';$('tel').value=f?.tel||'';$('note').value=f?.note||'';
+ $('c5').value=f?.c5||0;$('c6').value=f?.c6||0;$('dsc').value=f?.dsc||0;buildRows(f?.rows);calc();
+}
+function compute(f){
+ const items=[];let cams=0;
+ LINES.forEach(L=>{const r=f.rows[L.k];const it=P[L.c]?.[r.i];
+  if(it&&r.q>0){items.push({n:it.n,q:r.q,u:'шт',p:it.p});if(L.c==='cam')cams+=r.q}});
+ if(f.c5>0)items.push({n:'Кабель UTP Cat5',q:f.c5,u:'м',p:P.c5});
+ if(f.c6>0)items.push({n:'Кабель UTP Cat6',q:f.c6,u:'м',p:P.c6});
+ if(cams>0)items.push({n:'Монтаж и настройка (за камеру)',q:cams,u:'шт',p:P.svc,svc:1});
+ const sub=items.reduce((a,x)=>a+x.q*x.p,0);const dv=sub*f.dsc/100;
+ return{items,cams,sub,dv,total:sub-dv};
+}
+let last=null;
+function calc(){
+ const f=readForm();const c=compute(f);last={f,c};
+ LINES.forEach(L=>{const r=f.rows[L.k];const it=P[L.c]?.[r.i];$('s-'+L.k).textContent=it&&r.q?money(it.p*r.q):''});
+ $('svcN').textContent=c.cams;$('svcR').textContent=money(P.svc);$('svcT').textContent=money(c.cams*P.svc);
+ $('total').textContent=money(c.total);$('mTotal').textContent=money(c.total);
+ $('lines').innerHTML=c.items.length?c.items.map(x=>`<div><span>${esc(x.n)} × ${x.q}</span><span class="num">${money(x.q*x.p)}</span></div>`).join(''):'<div><span>Выберите оборудование</span></div>';
+ $('tots').innerHTML=`<div><span>Подытог</span><span class="num">${money(c.sub)}</span></div>`+(c.dv?`<div class="disc"><span>Скидка ${f.dsc}%</span><span class="num">−${money(c.dv)}</span></div>`:'');
+ ls.set('nc-draft',{f,curId});
+}
+$('rows').addEventListener('click',e=>{const b=e.target.closest('button[data-d]');if(!b)return;const i=b.parentNode.querySelector('input');i.value=Math.max(0,num(i.value)+ +b.dataset.d);calc()});
+document.querySelector('#v-calc').addEventListener('input',calc);
+document.querySelector('#v-calc').addEventListener('change',calc);
+
+/* ---- tabs ---- */
+function tab(t){document.querySelectorAll('.tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===t));
+ ['calc','hist','price'].forEach(v=>$('v-'+v).hidden=v!==t);document.querySelector('.mbar').style.visibility=t==='calc'?'':'hidden';
+ if(t==='price')renderPrices();if(t==='hist')renderHist();scrollTo(0,0)}
+document.querySelector('.tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(b)tab(b.dataset.tab)});
+
+/* ---- toast ---- */
+let tt;function toast(m){const t=$('toast');t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,2200)}
+
+/* ---- quote / price list ---- */
+const qNo=ts=>{const d=new Date(ts);const z=n=>String(n).padStart(2,'0');return'NC-'+String(d.getFullYear()).slice(2)+z(d.getMonth()+1)+z(d.getDate())+'-'+z(d.getHours())+z(d.getMinutes())};
+const dStr=ts=>new Date(ts).toLocaleDateString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric'});
+function quoteHTML(q){
+ const r=q.items.map((x,i)=>`<tr><td style="padding:7px 6px;border-bottom:1px solid #e3e8ee;color:#5d6878">${i+1}</td><td style="padding:7px 6px;border-bottom:1px solid #e3e8ee">${esc(x.n)}</td><td style="padding:7px 6px;border-bottom:1px solid #e3e8ee;text-align:right;white-space:nowrap">${x.q} ${x.u}</td><td style="padding:7px 6px;border-bottom:1px solid #e3e8ee;text-align:right;white-space:nowrap">${money(x.p)}</td><td style="padding:7px 6px;border-bottom:1px solid #e3e8ee;text-align:right;white-space:nowrap;font-weight:600">${money(x.q*x.p)}</td></tr>`).join('');
+ return `<div style="font-family:'Golos Text',Arial,sans-serif;color:#121823;font-size:14px;line-height:1.45">
+ <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;border-bottom:3px solid #0f1d33;padding-bottom:12px;margin-bottom:14px">
+  <div><div style="font-size:22px;font-weight:800">Коммерческое предложение</div><div style="color:#5d6878">Установка системы видеонаблюдения</div></div>
+  <div style="text-align:right"><div style="font-weight:700">№ ${esc(qNo(q.ts))}</div><div style="color:#5d6878">от ${dStr(q.ts)}</div></div></div>
+ <div style="margin-bottom:14px"><div><b>Объект:</b> ${esc(q.f.obj||'—')}</div>${q.f.cli?`<div><b>Клиент:</b> ${esc(q.f.cli)}</div>`:''}${q.f.tel?`<div><b>Телефон:</b> ${esc(q.f.tel)}</div>`:''}</div>
+ <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:14px"><thead><tr style="background:#0f1d33;color:#fff"><th style="padding:8px 6px;text-align:left">№</th><th style="padding:8px 6px;text-align:left">Наименование</th><th style="padding:8px 6px;text-align:right;white-space:nowrap">Кол-во</th><th style="padding:8px 6px;text-align:right">Цена</th><th style="padding:8px 6px;text-align:right">Сумма</th></tr></thead><tbody>${r||'<tr><td colspan="5" style="padding:12px;color:#5d6878">Нет позиций</td></tr>'}</tbody></table></div>
+ <div style="margin-left:auto;max-width:300px;margin-top:12px">
+  <div style="display:flex;justify-content:space-between;padding:3px 0"><span>Подытог</span><b>${money(q.sub)}</b></div>
+  ${q.dv?`<div style="display:flex;justify-content:space-between;padding:3px 0;color:#c4261f"><span>Скидка ${q.f.dsc}%</span><b>−${money(q.dv)}</b></div>`:''}
+  <div style="display:flex;justify-content:space-between;padding:8px 0;margin-top:4px;border-top:2px solid #0f1d33;font-size:20px;font-weight:800"><span>Итого</span><span>${money(q.total)}</span></div></div>
+ ${q.f.note?`<p style="color:#5d6878;margin-top:12px">Примечание: ${esc(q.f.note)}</p>`:''}
+ <p style="color:#5d6878;font-size:12px;margin-top:18px">Цены указаны в долларах США. Предложение действительно 7 дней.</p></div>`;
+}
+function quoteText(q){
+ return [`КОММЕРЧЕСКОЕ ПРЕДЛОЖЕНИЕ № ${qNo(q.ts)} от ${dStr(q.ts)}`,`Объект: ${q.f.obj||'—'}`,q.f.cli?`Клиент: ${q.f.cli}`:'','',
+ ...q.items.map((x,i)=>`${i+1}. ${x.n} — ${x.q} ${x.u} × ${money(x.p)} = ${money(x.q*x.p)}`),'',
+ `Подытог: ${money(q.sub)}`,q.dv?`Скидка ${q.f.dsc}%: −${money(q.dv)}`:'',`ИТОГО: ${money(q.total)}`,q.f.note?`Примечание: ${q.f.note}`:''].filter((s,i,a)=>s!==''||a[i-1]!=='').join('\n');
+}
+let shown=null;
+function showQuote(q){shown=q;$('qdoc').innerHTML=quoteHTML(q);$('ov').hidden=false;$('qClose').focus()}
+const currentQuote=()=>({...last.c,f:last.f,ts:Date.now()});
+$('bQuote').onclick=$('mQuote').onclick=()=>showQuote(currentQuote());
+$('qClose').onclick=()=>$('ov').hidden=true;
+$('ov').addEventListener('click',e=>{if(e.target.id==='ov')$('ov').hidden=true});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')$('ov').hidden=true});
+$('qSh').onclick=()=>NA&&NA.shareText(quoteText(shown));
+$('qCopy').onclick=async()=>{try{await copyText(quoteText(shown));toast('Текст скопирован — вставьте в Telegram')}catch(e){toast('Не удалось скопировать')}};
+let dl=null;
+$('qDl').onclick=async()=>{const doc=`<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(qNo(shown.ts))}</title></head><body style="margin:0;padding:20px;max-width:800px;margin:auto">${quoteHTML(shown)}</body></html>`;
+ try{await saveFile(`KP-${qNo(shown.ts)}.html`,'text/html',doc);if(!NA)toast('Файл сохранён')}catch(e){toast('Скачивание отменено')}};
+
+/* ---- history ---- */
+async function saveQuote(){
+ const f=last.f;if(!last.c.items.length){toast('Добавьте хотя бы одну позицию');return}
+ const id=curId||('q'+Date.now());const old=hist.find(h=>h.id===id);
+ const rec={...f,items:last.c.items,sub:last.c.sub,dv:last.c.dv,total:last.c.total,cams:last.c.cams,ts:old?.ts||Date.now(),upd:Date.now()};
+ curId=id;
+ if(qcol){try{await qcol.doc(id).set(rec);toast(old?'Смета обновлена':'Сохранено в историю')}catch(e){toast(e?.code==='quota_exceeded'?'Хранилище заполнено — удалите старые сметы':'Ошибка сохранения')}}
+ else{const i=hist.findIndex(h=>h.id===id);const r={id,...rec,loc:1};if(i>=0)hist[i]=r;else hist.unshift(r);ls.set('nc-hist',hist);renderHist();toast('Сохранено на этом устройстве')}
+ ls.set('nc-draft',{f,curId});
+}
+$('bSave').onclick=$('mSave').onclick=saveQuote;
+$('bNew').onclick=()=>{curId=null;fillForm(null);toast('Новый расчёт');$('obj').focus()};
+const toQ=h=>({items:h.items||[],sub:h.sub,dv:h.dv,total:h.total,f:h,ts:h.ts});
+function renderHist(){
+ $('hcount').textContent=hist.length?`(${hist.length})`:'';
+ const q=$('hq').value.trim().toLowerCase();
+ const list=hist.filter(h=>!q||(h.obj+' '+h.cli+' '+h.tel).toLowerCase().includes(q));
+ $('hlist').innerHTML=list.length?list.map(h=>`<article class="card hi" data-id="${esc(h.id)}"><div><h3>${esc(h.obj||'Без названия')}</h3><div class="m">${dStr(h.ts)} · ${esc(qNo(h.ts))}${h.cli?' · '+esc(h.cli):''} · камер: ${h.cams||0}</div></div><div class="num">${money(h.total||0)}</div>
+ <div class="acts"><button class="b" data-a="q">Прайс-лист</button><button class="b" data-a="e">Открыть</button><button class="b" data-a="c">Копия</button><button class="b" data-a="d">Удалить</button></div></article>`).join('')
+ :`<div class="empty">${hist.length?'Ничего не найдено':'Пока нет сохранённых смет. Сделайте расчёт и нажмите «Сохранить в историю».'}</div>`;
+}
+$('hq').addEventListener('input',renderHist);
+let pendingDel=null;
+$('hlist').addEventListener('click',async e=>{const b=e.target.closest('button[data-a]');if(!b)return;const id=b.closest('[data-id]').dataset.id;const h=hist.find(x=>x.id===id);if(!h)return;
+ const a=b.dataset.a;
+ if(a==='q')showQuote(toQ(h));
+ if(a==='e'||a==='c'){curId=a==='e'?id:null;fillForm(h);tab('calc');toast(a==='e'?'Смета открыта для правки':'Копия — сохранится как новая')}
+ if(a==='d'){if(pendingDel!==id){pendingDel=id;b.textContent='Точно удалить?';setTimeout(()=>{if(pendingDel===id){pendingDel=null;renderHist()}},3000);return}
+  pendingDel=null;if(curId===id)curId=null;
+  if(qcol){try{await qcol.doc(id).delete()}catch(err){toast('Не удалось удалить')}}else{hist=hist.filter(x=>x.id!==id);ls.set('nc-hist',hist);renderHist()}}
+});
+
+/* ---- price editor ---- */
+let saveT;function savePrices(){ls.set('nc-prices',P);clearTimeout(saveT);saveT=setTimeout(async()=>{if(sdoc){try{await sdoc.set({P:JSON.parse(JSON.stringify(P))})}catch(e){}}},700)}
+function renderPrices(){
+ $('pgrid').innerHTML=CATS.map(c=>`<div class="card" data-c="${c.k}"><h2>${c.t}</h2>${P[c.k].map((x,i)=>`<div class="pi" data-i="${i}"><input data-f="n" value="${esc(x.n)}" aria-label="Название"><input data-f="p" type="number" min="0" step="0.01" inputmode="decimal" value="${x.p}" aria-label="Цена $"><button data-del aria-label="Удалить товар">×</button></div>`).join('')||'<div class="pe">Пока нет товаров</div>'}<form class="af"><input name="n" placeholder="Новый товар" aria-label="Название нового товара" required><input name="p" type="number" min="0" step="0.01" inputmode="decimal" placeholder="$" aria-label="Цена $" required><button class="add">+ Добавить в «${c.t}»</button></form></div>`).join('')
+ +`<div class="card" data-c="misc"><h2>Кабель и работа</h2>
+ <div class="fld"><label for="pc5">Кабель Cat5, $ за метр</label><input id="pc5" data-g="c5" type="number" min="0" step="0.01" value="${P.c5}"></div>
+ <div class="fld"><label for="pc6">Кабель Cat6, $ за метр</label><input id="pc6" data-g="c6" type="number" min="0" step="0.01" value="${P.c6}"></div>
+ <div class="fld"><label for="psvc">Услуга, $ за одну камеру</label><input id="psvc" data-g="svc" type="number" min="0" step="0.01" value="${P.svc}"></div>
+ <button class="add" id="pReset">Очистить все товары и цены</button></div>`;
+}
+function refreshSelects(){const f=readForm();buildRows(f.rows);calc()}
+$('pgrid').addEventListener('submit',e=>{e.preventDefault();const f=e.target,c=f.closest('[data-c]').dataset.c;const n=f.n.value.trim();if(!n){f.n.focus();return}
+ P[c].push({n,p:num(f.p.value)});savePrices();renderPrices();refreshSelects();toast('Товар добавлен');$('pgrid').querySelector(`[data-c="${c}"] .af input`)?.focus()});
+$('pgrid').addEventListener('input',e=>{const t=e.target;if(t.closest('.af'))return;
+ if(t.dataset.g){P[t.dataset.g]=num(t.value)}else{const c=t.closest('[data-c]').dataset.c,i=+t.closest('[data-i]').dataset.i;
+  if(t.dataset.f==='n')P[c][i].n=t.value;else P[c][i].p=num(t.value)}
+ savePrices();refreshSelects()});
+let resetArm=false;
+$('pgrid').addEventListener('click',e=>{const t=e.target;
+ if(t.id==='pReset'){if(!resetArm){resetArm=true;t.textContent='Нажмите ещё раз — всё удалится';setTimeout(()=>{resetArm=false;t.textContent='Очистить все товары и цены'},3000);return}
+  resetArm=false;P=JSON.parse(JSON.stringify(DEF));savePrices();renderPrices();refreshSelects();return}
+ const c=t.closest('[data-c]')?.dataset.c;if(!c||c==='misc')return;
+ if(t.hasAttribute('data-del')){P[c].splice(+t.closest('[data-i]').dataset.i,1);savePrices();renderPrices();refreshSelects()}
+});
+
+/* ---- backup: export / import ---- */
+const z2=n=>String(n).padStart(2,'0');
+function backup(){const d=new Date();return{app:'nano-cam',v:1,exported:`${d.getFullYear()}-${z2(d.getMonth()+1)}-${z2(d.getDate())} ${z2(d.getHours())}:${z2(d.getMinutes())}`,prices:P,history:hist.map(({loc,...h})=>h)}}
+$('exF').onclick=async()=>{const d=new Date();
+ try{await saveFile(`nano-calc-${d.getFullYear()}-${z2(d.getMonth()+1)}-${z2(d.getDate())}.json`,'application/json',JSON.stringify(backup(),null,1));if(!NA)toast('Файл сохранён')}catch(e){toast('Сохранение отменено')}};
+$('exC').onclick=async()=>{try{await copyText(JSON.stringify(backup()));toast('Данные скопированы — сохраните их, например, в Telegram')}catch(e){toast('Не удалось скопировать')}};
+const str=v=>typeof v==='string'?v.slice(0,300):'';const nn=v=>{const n=Number(v);return isFinite(n)&&n>=0?n:0};
+function clean(o){
+ if(!o||typeof o!=='object')throw 0;const src=o.prices||{};const pr={c5:nn(src.c5),c6:nn(src.c6),svc:src.svc==null?10:nn(src.svc)};
+ CATS.forEach(c=>{pr[c.k]=Array.isArray(src[c.k])?src[c.k].filter(x=>x&&str(x.n).trim()).map(x=>({n:str(x.n).trim(),p:nn(x.p)})):[]});
+ const hs=(Array.isArray(o.history)?o.history:[]).filter(h=>h&&typeof h==='object').map(h=>{
+  const rows={};LINES.forEach(L=>{const r=h.rows?.[L.k]||{};rows[L.k]={i:Number.isInteger(r.i)?r.i:-1,q:nn(r.q)}});
+  return{id:/^[A-Za-z0-9_-]{1,60}$/.test(h.id)?h.id:'q'+Date.now()+Math.random().toString(36).slice(2,6),
+   obj:str(h.obj),cli:str(h.cli),tel:str(h.tel),note:str(h.note),c5:nn(h.c5),c6:nn(h.c6),dsc:Math.min(100,nn(h.dsc)),rows,
+   items:(Array.isArray(h.items)?h.items:[]).map(x=>({n:str(x?.n),q:nn(x?.q),u:x?.u==='м'?'м':'шт',p:nn(x?.p),...(x?.svc?{svc:1}:{})})),
+   sub:nn(h.sub),dv:nn(h.dv),total:nn(h.total),cams:nn(h.cams),ts:nn(h.ts)||Date.now(),upd:nn(h.upd)||Date.now()}});
+ if(!o.prices&&!hs.length)throw 0;return{pr,hs};
+}
+let pend=null;
+function preview(text){
+ try{pend=clean(JSON.parse(text))}catch(e){pend=null;toast('Это не файл резервной копии NANO-CAM');return}
+ const nItems=CATS.reduce((a,c)=>a+pend.pr[c.k].length,0);
+ $('imSum').textContent=`В копии: товаров — ${nItems}, смет — ${pend.hs.length}. Что сделать?`;$('imBox').hidden=false;$('imBox').scrollIntoView({block:'center'});
+}
+$('imF').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;if(f.size>5e6){toast('Файл слишком большой');return}preview(await f.text())};
+$('imTB').onclick=()=>preview($('imT').value.trim());
+$('imCancel').onclick=()=>{pend=null;$('imBox').hidden=true};
+async function putHist(list,replace){
+ if(qcol){
+  if(replace){const keep=new Set(list.map(h=>h.id));for(const h of hist)if(!keep.has(h.id)){try{await qcol.doc(h.id).delete()}catch(e){}}}
+  let n=0;for(const{id,...rec}of list){try{await qcol.doc(id).set(rec);n++}catch(e){if(e?.code==='quota_exceeded'){toast('Хранилище заполнено');break}}}
+  return n}
+ hist=replace?list.map(h=>({...h,loc:1})):[...list.map(h=>({...h,loc:1})),...hist];hist.sort((a,b)=>b.ts-a.ts);ls.set('nc-hist',hist);renderHist();return list.length;
+}
+async function doImport(replace){
+ if(!pend)return;const{pr,hs}=pend;pend=null;$('imBox').hidden=true;$('imT').value='';toast('Импорт…');
+ if(replace){P={...pr}}else{
+  CATS.forEach(c=>{pr[c.k].forEach(x=>{const ex=P[c.k].find(y=>y.n.toLowerCase()===x.n.toLowerCase());if(ex)ex.p=x.p;else P[c.k].push(x)})});
+  ['c5','c6','svc'].forEach(k=>{if(!P[k]&&pr[k])P[k]=pr[k]})}
+ savePrices();renderPrices();refreshSelects();
+ const ids=new Set(hist.map(h=>h.id));const list=replace?hs:hs.filter(h=>!ids.has(h.id));
+ const n=await putHist(list,replace);
+ toast(`Готово: товары обновлены, смет загружено — ${n}`);
+}
+$('imMerge').onclick=()=>doImport(false);
+$('imRepl').onclick=async e=>{const b=e.target;if(b.dataset.arm!=='1'){b.dataset.arm='1';b.textContent='Точно заменить?';setTimeout(()=>{b.dataset.arm='';b.textContent='Заменить всё'},3000);return}
+ b.dataset.arm='';b.textContent='Заменить всё';doImport(true)};
+
+/* ---- start: local first, then cloud ---- */
+const lp=ls.get('nc-prices');if(lp)P={...P,...lp};
+hist=ls.get('nc-hist')||[];
+const dr=ls.get('nc-draft');curId=dr?.curId||null;fillForm(dr?.f);renderHist();
+const syncEl=$('sync');syncEl.textContent='Локально';
+window.nanoBack=()=>{if(!$('ov').hidden){$('ov').hidden=true;return true}if($('v-calc').hidden){tab('calc');return true}return false};
+window.nanoToast=m=>toast(String(m));
+if(NA){syncEl.textContent='Данные на телефоне';$('qSh').hidden=false;$('qDl').hidden=false;$('exF').hidden=false}
+(async()=>{
+ if(NA||typeof claude==='undefined'){if(!NA)syncEl.textContent='Сохранение на устройстве';return}
+ try{dl=await claude.use('downloads');if(dl){$('qDl').hidden=false;$('exF').hidden=false}}catch(e){}
+ let user=null;try{db=await claude.use('db');user=await claude.use('user');uid=user?await user.id():null}catch(e){db=null}
+ if(!db||!uid){syncEl.textContent='Сохранение на устройстве';return}
+ const base=db.doc('data/users/'+uid+'/profile');sdoc=db.doc('data/users/'+uid+'/settings');qcol=base.collection('quotes');
+ syncEl.textContent='Синхронизация…';
+ try{const s=await sdoc.get();if(s.exists&&s.data().P){P={...DEF,...s.data().P};ls.set('nc-prices',P);refreshSelects()}else if(lp){sdoc.set({P:JSON.parse(JSON.stringify(P))}).catch(()=>{})}}catch(e){}
+ const localOnly=hist.filter(h=>h.loc);
+ const timer=setTimeout(()=>syncEl.textContent='Нет связи — данные могут быть устаревшими',10000);
+ qcol.orderBy('ts','desc').limit(500).onSnapshot(snap=>{
+  if(!snap.metadata.fromCache){clearTimeout(timer);syncEl.textContent='Сохранено в облаке'}
+  hist=snap.docs.map(d=>({id:d.id,...d.data()}));ls.set('nc-hist',hist);renderHist()},
+  err=>{clearTimeout(timer);syncEl.textContent='Облако недоступно';qcol=null});
+ // перенос смет, сохранённых до подключения облака
+ for(const h of localOnly){const{id,loc,...rec}=h;try{const ex=await qcol.doc(id).get();if(!ex.exists)await qcol.doc(id).set(rec)}catch(e){break}}
+})();
+}
+</script>
+</body>
+</html>
