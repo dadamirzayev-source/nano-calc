@@ -96,7 +96,7 @@ input,select{width:100%;min-height:44px;padding:8px 10px;border:1px solid var(--
      <div class="fld"><label for="tel">Телефон</label><input id="tel" inputmode="tel" placeholder="+998"></div>
     </div>
    </div>
-   <div class="card"><h2>Оборудование</h2><div id="rows"></div></div>
+   <div class="card"><h2>Оборудование</h2><p class="hint" id="emptyHint" hidden style="margin:0 0 8px;color:var(--rec)">Товаров пока нет. Подключитесь к интернету — программа загрузит товары и цены с сервера. Или добавьте их во вкладке «Настройки».</p><div id="rows"></div></div>
    <div class="card">
     <h2>Кабель, работа, скидка</h2>
     <div class="two">
@@ -157,9 +157,20 @@ input,select{width:100%;min-height:44px;padding:8px 10px;border:1px solid var(--
  <div class="hhead"><h2>Настройки: товары и цены</h2></div>
  <p class="hint">Добавьте свои товары в каждую категорию: название и цена в $. Они сразу появятся в списках выбора на вкладке «Расчёт». Названия и цены можно править прямо в списке, × удаляет товар. Не забудьте указать цену кабеля за метр внизу.</p>
  <div class="pgrid" id="pgrid"></div>
+ <div class="card bk" id="srvCard">
+  <h2>Сервер и синхронизация</h2>
+  <p class="hint" id="srvSt" style="margin-bottom:12px">…</p>
+  <div class="bkb"><button class="b p" id="srvNow">Синхронизировать сейчас</button></div>
+  <p class="hint" style="margin:10px 0 0">Товары и цены сохраняются на телефоне и на сервере. Раз в день при первом запуске программа сама обменивается данными с сервером, а изменения отправляет сразу, если есть интернет. Без интернета всё работает как обычно.</p>
+  <details class="paste"><summary>Адрес сервера и ключ</summary>
+   <div class="fld"><label for="srvUrl">Адрес сервера</label><input id="srvUrl" inputmode="url" placeholder="https://..."></div>
+   <div class="fld"><label for="srvKey">Ключ доступа</label><input id="srvKey" autocomplete="off"></div>
+   <button class="b" id="srvSave">Сохранить и проверить</button>
+  </details>
+ </div>
  <div class="card bk">
   <h2>Резервная копия: импорт и экспорт</h2>
-  <p class="hint">Экспорт сохраняет в один файл все товары, цены и историю смет. Храните файл в Telegram «Избранное» или на Google Диске. Импорт загружает такой файл обратно — на этом или на новом телефоне.</p>
+  <p class="hint">Экспорт сохраняет в один файл все товары, цены и историю смет. История смет хранится только на телефоне, поэтому сохраняйте копию. Храните файл в Telegram «Избранное» или на Google Диске. Импорт загружает такой файл обратно — на этом или на новом телефоне.</p>
   <div class="bkb">
    <button class="b p" id="exF" hidden>Экспорт в файл</button>
    <button class="b" id="exC">Копировать данные текстом</button>
@@ -221,21 +232,29 @@ const LINES=[
  {k:'nvr',l:'NVR',c:'nvr'},{k:'cam1',l:'Камера, тип 1',c:'cam'},{k:'cam2',l:'Камера, тип 2',c:'cam'},{k:'cam3',l:'Камера, тип 3',c:'cam'},
  {k:'hdd',l:'Жёсткий диск',c:'hdd'},{k:'psu1',l:'Блок питания, ячейка 1',c:'psu'},{k:'psu2',l:'Блок питания, ячейка 2',c:'psu'},
  {k:'hub',l:'HUB',c:'hub'},{k:'modem',l:'Модем',c:'modem'}];
+const z2=n=>String(n).padStart(2,'0');
+const str=v=>typeof v==='string'?v.slice(0,300):'';const nn=v=>{const n=Number(v);return isFinite(n)&&n>=0?n:0};
 
-let P=JSON.parse(JSON.stringify(DEF));
-let hist=[];let curId=null;let db=null,uid=null,qcol=null,sdoc=null;
+const now=()=>Date.now();
+const newId=()=>'i'+now().toString(36)+Math.random().toString(36).slice(2,7);
+let P=JSON.parse(JSON.stringify(DEF));P.su={};
+let hist=[];let curId=null;
 const ls={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const live=c=>(P[c]||[]).filter(x=>!x.del);
+const byId=(c,id)=>id?(P[c]||[]).find(x=>x.id===id&&!x.del):null;
+const liveCount=()=>CATS.reduce((a,c)=>a+live(c.k).length,0);
 
 /* ---- form rows ---- */
-function opts(c,sel){return '<option value="-1">'+((P[c]||[]).length?'— не выбрано —':'— добавьте товар в Настройках —')+'</option>'+(P[c]||[]).map((x,i)=>`<option value="${i}"${i==sel?' selected':''}>${esc(x.n)} · ${money(x.p)}</option>`).join('')}
+function opts(c,sel){const l=live(c);return '<option value="">'+(l.length?'— не выбрано —':'— добавьте товар в Настройках —')+'</option>'+l.map(x=>`<option value="${esc(x.id)}"${x.id===sel?' selected':''}>${esc(x.n)} · ${money(x.p)}</option>`).join('')}
+function rowId(L,s){if(!s)return'';if(typeof s.id==='string')return s.id;if(Number.isInteger(s.i))return live(L.c)[s.i]?.id||'';return''}
 function buildRows(state){
- $('rows').innerHTML=LINES.map(L=>{const s=state?.[L.k]||{i:-1,q:0};
+ $('rows').innerHTML=LINES.map(L=>{const s=state?.[L.k];const sel=rowId(L,s);
   return `<div class="row" data-k="${L.k}"><div class="lbl"><span>${L.l}</span><b class="num" id="s-${L.k}"></b></div>
-  <select id="t-${L.k}" aria-label="${L.l}: тип">${opts(L.c,s.i)}</select>
-  <div class="qty"><button type="button" data-d="-1" aria-label="Меньше">−</button><input id="q-${L.k}" type="number" min="0" inputmode="numeric" value="${s.q||0}" aria-label="${L.l}: количество"><button type="button" data-d="1" aria-label="Больше">+</button></div></div>`}).join('');
+  <select id="t-${L.k}" aria-label="${L.l}: тип">${opts(L.c,sel)}</select>
+  <div class="qty"><button type="button" data-d="-1" aria-label="Меньше">−</button><input id="q-${L.k}" type="number" min="0" inputmode="numeric" value="${s?.q||0}" aria-label="${L.l}: количество"><button type="button" data-d="1" aria-label="Больше">+</button></div></div>`}).join('');
 }
 function readForm(){
- const r={};LINES.forEach(L=>{r[L.k]={i:+$('t-'+L.k).value,q:num($('q-'+L.k).value)}});
+ const r={};LINES.forEach(L=>{r[L.k]={id:$('t-'+L.k).value,q:num($('q-'+L.k).value)}});
  return{obj:$('obj').value.trim(),cli:$('cli').value.trim(),tel:$('tel').value.trim(),note:$('note').value.trim(),c5:num($('c5').value),c6:num($('c6').value),dsc:Math.min(100,num($('dsc').value)),rows:r};
 }
 function fillForm(f){
@@ -244,7 +263,7 @@ function fillForm(f){
 }
 function compute(f){
  const items=[];let cams=0;
- LINES.forEach(L=>{const r=f.rows[L.k];const it=P[L.c]?.[r.i];
+ LINES.forEach(L=>{const r=f.rows[L.k];const it=byId(L.c,r.id);
   if(it&&r.q>0){items.push({n:it.n,q:r.q,u:'шт',p:it.p});if(L.c==='cam')cams+=r.q}});
  if(f.c5>0)items.push({n:'Кабель UTP Cat5',q:f.c5,u:'м',p:P.c5});
  if(f.c6>0)items.push({n:'Кабель UTP Cat6',q:f.c6,u:'м',p:P.c6});
@@ -255,7 +274,7 @@ function compute(f){
 let last=null;
 function calc(){
  const f=readForm();const c=compute(f);last={f,c};
- LINES.forEach(L=>{const r=f.rows[L.k];const it=P[L.c]?.[r.i];$('s-'+L.k).textContent=it&&r.q?money(it.p*r.q):''});
+ LINES.forEach(L=>{const r=f.rows[L.k];const it=byId(L.c,r.id);$('s-'+L.k).textContent=it&&r.q?money(it.p*r.q):''});
  $('svcN').textContent=c.cams;$('svcR').textContent=money(P.svc);$('svcT').textContent=money(c.cams*P.svc);
  $('total').textContent=money(c.total);$('mTotal').textContent=money(c.total);
  $('lines').innerHTML=c.items.length?c.items.map(x=>`<div><span>${esc(x.n)} × ${x.q}</span><span class="num">${money(x.q*x.p)}</span></div>`).join(''):'<div><span>Выберите оборудование</span></div>';
@@ -274,7 +293,6 @@ document.querySelector('.tabs').addEventListener('click',e=>{const b=e.target.cl
 
 /* ---- toast ---- */
 let tt;function toast(m){const t=$('toast');t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,2200)}
-
 /* ---- quote / price list ---- */
 const qNo=ts=>{const d=new Date(ts);const z=n=>String(n).padStart(2,'0');return'NC-'+String(d.getFullYear()).slice(2)+z(d.getMonth()+1)+z(d.getDate())+'-'+z(d.getHours())+z(d.getMinutes())};
 const dStr=ts=>new Date(ts).toLocaleDateString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric'});
@@ -311,15 +329,13 @@ let dl=null;
 $('qDl').onclick=async()=>{const doc=`<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(qNo(shown.ts))}</title></head><body style="margin:0;padding:20px;max-width:800px;margin:auto">${quoteHTML(shown)}</body></html>`;
  try{await saveFile(`KP-${qNo(shown.ts)}.html`,'text/html',doc);if(!NA)toast('Файл сохранён')}catch(e){toast('Скачивание отменено')}};
 
-/* ---- history ---- */
-async function saveQuote(){
+/* ---- history (на телефоне) ---- */
+function saveQuote(){
  const f=last.f;if(!last.c.items.length){toast('Добавьте хотя бы одну позицию');return}
- const id=curId||('q'+Date.now());const old=hist.find(h=>h.id===id);
- const rec={...f,items:last.c.items,sub:last.c.sub,dv:last.c.dv,total:last.c.total,cams:last.c.cams,ts:old?.ts||Date.now(),upd:Date.now()};
- curId=id;
- if(qcol){try{await qcol.doc(id).set(rec);toast(old?'Смета обновлена':'Сохранено в историю')}catch(e){toast(e?.code==='quota_exceeded'?'Хранилище заполнено — удалите старые сметы':'Ошибка сохранения')}}
- else{const i=hist.findIndex(h=>h.id===id);const r={id,...rec,loc:1};if(i>=0)hist[i]=r;else hist.unshift(r);ls.set('nc-hist',hist);renderHist();toast('Сохранено на этом устройстве')}
- ls.set('nc-draft',{f,curId});
+ const id=curId||('q'+now());const i=hist.findIndex(h=>h.id===id);const old=hist[i];
+ const rec={id,...f,items:last.c.items,sub:last.c.sub,dv:last.c.dv,total:last.c.total,cams:last.c.cams,ts:old?.ts||now(),upd:now()};
+ curId=id;if(i>=0)hist[i]=rec;else hist.unshift(rec);ls.set('nc-hist',hist);renderHist();
+ toast(old?'Смета обновлена':'Сохранено в историю');ls.set('nc-draft',{f,curId});
 }
 $('bSave').onclick=$('mSave').onclick=saveQuote;
 $('bNew').onclick=()=>{curId=null;fillForm(null);toast('Новый расчёт');$('obj').focus()};
@@ -334,19 +350,18 @@ function renderHist(){
 }
 $('hq').addEventListener('input',renderHist);
 let pendingDel=null;
-$('hlist').addEventListener('click',async e=>{const b=e.target.closest('button[data-a]');if(!b)return;const id=b.closest('[data-id]').dataset.id;const h=hist.find(x=>x.id===id);if(!h)return;
+$('hlist').addEventListener('click',e=>{const b=e.target.closest('button[data-a]');if(!b)return;const id=b.closest('[data-id]').dataset.id;const h=hist.find(x=>x.id===id);if(!h)return;
  const a=b.dataset.a;
  if(a==='q')showQuote(toQ(h));
  if(a==='e'||a==='c'){curId=a==='e'?id:null;fillForm(h);tab('calc');toast(a==='e'?'Смета открыта для правки':'Копия — сохранится как новая')}
  if(a==='d'){if(pendingDel!==id){pendingDel=id;b.textContent='Точно удалить?';setTimeout(()=>{if(pendingDel===id){pendingDel=null;renderHist()}},3000);return}
-  pendingDel=null;if(curId===id)curId=null;
-  if(qcol){try{await qcol.doc(id).delete()}catch(err){toast('Не удалось удалить')}}else{hist=hist.filter(x=>x.id!==id);ls.set('nc-hist',hist);renderHist()}}
+  pendingDel=null;if(curId===id)curId=null;hist=hist.filter(x=>x.id!==id);ls.set('nc-hist',hist);renderHist()}
 });
 
-/* ---- price editor ---- */
-let saveT;function savePrices(){ls.set('nc-prices',P);clearTimeout(saveT);saveT=setTimeout(async()=>{if(sdoc){try{await sdoc.set({P:JSON.parse(JSON.stringify(P))})}catch(e){}}},700)}
+/* ---- товары и цены ---- */
+function savePrices(push=true){ls.set('nc-prices',P);updStatus();if(push)scheduleSync()}
 function renderPrices(){
- $('pgrid').innerHTML=CATS.map(c=>`<div class="card" data-c="${c.k}"><h2>${c.t}</h2>${P[c.k].map((x,i)=>`<div class="pi" data-i="${i}"><input data-f="n" value="${esc(x.n)}" aria-label="Название"><input data-f="p" type="number" min="0" step="0.01" inputmode="decimal" value="${x.p}" aria-label="Цена $"><button data-del aria-label="Удалить товар">×</button></div>`).join('')||'<div class="pe">Пока нет товаров</div>'}<form class="af"><input name="n" placeholder="Новый товар" aria-label="Название нового товара" required><input name="p" type="number" min="0" step="0.01" inputmode="decimal" placeholder="$" aria-label="Цена $" required><button class="add">+ Добавить в «${c.t}»</button></form></div>`).join('')
+ $('pgrid').innerHTML=CATS.map(c=>{const l=live(c.k);return `<div class="card" data-c="${c.k}"><h2>${c.t}</h2>${l.map(x=>`<div class="pi" data-id="${esc(x.id)}"><input data-f="n" value="${esc(x.n)}" aria-label="Название"><input data-f="p" type="number" min="0" step="0.01" inputmode="decimal" value="${x.p}" aria-label="Цена $"><button data-del aria-label="Удалить товар">×</button></div>`).join('')||'<div class="pe">Пока нет товаров</div>'}<form class="af"><input name="n" placeholder="Новый товар" aria-label="Название нового товара" required><input name="p" type="number" min="0" step="0.01" inputmode="decimal" placeholder="$" aria-label="Цена $" required><button class="add">+ Добавить в «${c.t}»</button></form></div>`}).join('')
  +`<div class="card" data-c="misc"><h2>Кабель и работа</h2>
  <div class="fld"><label for="pc5">Кабель Cat5, $ за метр</label><input id="pc5" data-g="c5" type="number" min="0" step="0.01" value="${P.c5}"></div>
  <div class="fld"><label for="pc6">Кабель Cat6, $ за метр</label><input id="pc6" data-g="c6" type="number" min="0" step="0.01" value="${P.c6}"></div>
@@ -354,93 +369,139 @@ function renderPrices(){
  <button class="add" id="pReset">Очистить все товары и цены</button></div>`;
 }
 function refreshSelects(){const f=readForm();buildRows(f.rows);calc()}
+function refreshAll(){if(!$('pgrid').contains(document.activeElement))renderPrices();refreshSelects()}
 $('pgrid').addEventListener('submit',e=>{e.preventDefault();const f=e.target,c=f.closest('[data-c]').dataset.c;const n=f.n.value.trim();if(!n){f.n.focus();return}
- P[c].push({n,p:num(f.p.value)});savePrices();renderPrices();refreshSelects();toast('Товар добавлен');$('pgrid').querySelector(`[data-c="${c}"] .af input`)?.focus()});
+ P[c].push({id:newId(),n,p:num(f.p.value),upd:now()});savePrices();renderPrices();refreshSelects();toast('Товар добавлен');$('pgrid').querySelector(`[data-c="${c}"] .af input`)?.focus()});
 $('pgrid').addEventListener('input',e=>{const t=e.target;if(t.closest('.af'))return;
- if(t.dataset.g){P[t.dataset.g]=num(t.value)}else{const c=t.closest('[data-c]').dataset.c,i=+t.closest('[data-i]').dataset.i;
-  if(t.dataset.f==='n')P[c][i].n=t.value;else P[c][i].p=num(t.value)}
+ if(t.dataset.g){P[t.dataset.g]=num(t.value);P.su[t.dataset.g]=now()}else{const c=t.closest('[data-c]').dataset.c,it=byId(c,t.closest('[data-id]').dataset.id);if(!it)return;
+  if(t.dataset.f==='n')it.n=t.value;else it.p=num(t.value);it.upd=now()}
  savePrices();refreshSelects()});
 let resetArm=false;
 $('pgrid').addEventListener('click',e=>{const t=e.target;
- if(t.id==='pReset'){if(!resetArm){resetArm=true;t.textContent='Нажмите ещё раз — всё удалится';setTimeout(()=>{resetArm=false;t.textContent='Очистить все товары и цены'},3000);return}
-  resetArm=false;P=JSON.parse(JSON.stringify(DEF));savePrices();renderPrices();refreshSelects();return}
+ if(t.id==='pReset'){if(!resetArm){resetArm=true;t.textContent='Нажмите ещё раз — всё удалится и на сервере';setTimeout(()=>{resetArm=false;t.textContent='Очистить все товары и цены'},3000);return}
+  resetArm=false;const ts=now();CATS.forEach(c=>P[c.k].forEach(x=>{if(!x.del){x.del=1;x.upd=ts}}));savePrices();renderPrices();refreshSelects();return}
  const c=t.closest('[data-c]')?.dataset.c;if(!c||c==='misc')return;
- if(t.hasAttribute('data-del')){P[c].splice(+t.closest('[data-i]').dataset.i,1);savePrices();renderPrices();refreshSelects()}
+ if(t.hasAttribute('data-del')){const it=byId(c,t.closest('[data-id]').dataset.id);if(it){it.del=1;it.upd=now()}savePrices();renderPrices();refreshSelects()}
 });
 
-/* ---- backup: export / import ---- */
-const z2=n=>String(n).padStart(2,'0');
-function backup(){const d=new Date();return{app:'nano-cam',v:1,exported:`${d.getFullYear()}-${z2(d.getMonth()+1)}-${z2(d.getDate())} ${z2(d.getHours())}:${z2(d.getMinutes())}`,prices:P,history:hist.map(({loc,...h})=>h)}}
-$('exF').onclick=async()=>{const d=new Date();
- try{await saveFile(`nano-calc-${d.getFullYear()}-${z2(d.getMonth()+1)}-${z2(d.getDate())}.json`,'application/json',JSON.stringify(backup(),null,1));if(!NA)toast('Файл сохранён')}catch(e){toast('Сохранение отменено')}};
+/* ---- синхронизация с сервером ---- */
+let cfg={url:'',key:''};
+let meta=Object.assign({since:0,pushed:0,day:'',last:0},ls.get('nc-sync')||{});
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+z2(d.getMonth()+1)+'-'+z2(d.getDate())};
+const SK=['c5','c6','svc'];
+function pending(){let n=0;CATS.forEach(c=>P[c.k].forEach(x=>{if((x.upd||0)>meta.pushed)n++}));SK.forEach(k=>{if((P.su[k]||0)>meta.pushed)n++});return n}
+let syncing=false,lastErr='';
+function tStr(ms){const d=new Date(ms);return (today()===d.getFullYear()+'-'+z2(d.getMonth()+1)+'-'+z2(d.getDate())?'сегодня':dStr(ms))+' в '+z2(d.getHours())+':'+z2(d.getMinutes())}
+function updStatus(){
+ const p=pending();let h,s;
+ if(!cfg.url||!cfg.key){h='Без сервера';s='Сервер не настроен — данные только на телефоне.'}
+ else if(syncing){h='Синхронизация…';s='Обмен данными с сервером…'}
+ else if(lastErr){h=p?`Не отправлено: ${p}`:'Нет связи';s=`Нет связи с сервером (${lastErr}). Программа работает с данными телефона${p?`, изменений ждут отправки: ${p}`:''}.`}
+ else if(meta.last){h=p?`Не отправлено: ${p}`:'Синхронизировано';s=`Последняя синхронизация: ${tStr(meta.last)}.${p?` Ждут отправки: ${p}.`:' Всё совпадает с сервером.'}`}
+ else{h='Не синхронизировано';s='С сервером ещё не было связи.'}
+ $('sync').textContent=h;const e=$('srvSt');if(e)e.textContent=s;
+}
+async function sync(manual){
+ if(syncing)return;
+ if(!cfg.url||!cfg.key){updStatus();if(manual)toast('Укажите адрес сервера и ключ');return}
+ syncing=true;lastErr='';updStatus();const t0=now();
+ const changes=[];CATS.forEach(c=>P[c.k].forEach(x=>{if((x.upd||0)>meta.pushed)changes.push({id:x.id,cat:c.k,n:x.n,p:x.p,upd:x.upd,del:x.del?1:0})}));
+ const settings={};SK.forEach(k=>{if((P.su[k]||0)>meta.pushed)settings[k]={v:P[k],upd:P.su[k]}});
+ try{
+  const ac=new AbortController();const to=setTimeout(()=>ac.abort(),15000);
+  const r=await fetch(cfg.url.replace(/\/+$/,'')+'/api/sync',{method:'POST',headers:{'Content-Type':'application/json','X-Key':cfg.key},body:JSON.stringify({since:meta.since,changes,settings}),signal:ac.signal});
+  clearTimeout(to);
+  if(r.status===401)throw new Error('неверный ключ');if(!r.ok)throw new Error('ошибка сервера '+r.status);
+  const d=await r.json();let got=0;
+  for(const it of (Array.isArray(d.items)?d.items:[])){
+   if(!it||typeof it.id!=='string'||!P[it.cat])continue;
+   let loc=null,lc=null;for(const c of CATS){const f=P[c.k].find(x=>x.id===it.id);if(f){loc=f;lc=c.k;break}}
+   const n={id:it.id,n:String(it.n||'').slice(0,200),p:nn(it.p),upd:+it.upd||0,...(it.del?{del:1}:{})};
+   if(loc&&(loc.upd||0)>n.upd&&loc.upd>t0)continue;
+   if(loc)P[lc]=P[lc].filter(x=>x!==loc);P[it.cat].push(n);got++;
+  }
+  const ds=d.settings&&typeof d.settings==='object'?d.settings:{};
+  SK.forEach(k=>{const v=ds[k];if(v&&(+v.upd||0)>=(P.su[k]||0)&&!((P.su[k]||0)>t0)){P[k]=nn(v.v);P.su[k]=+v.upd||0;got++}});
+  meta.since=+d.now||meta.since;meta.pushed=t0;meta.day=today();meta.last=now();ls.set('nc-sync',meta);
+  savePrices(false);if(got)refreshAll();
+  if(manual)toast(`Синхронизировано: отправлено ${changes.length+Object.keys(settings).length}, получено ${got}`);
+ }catch(e){lastErr=e.name==='AbortError'?'нет ответа':e.name==='TypeError'?'нет интернета':(e.message&&e.message.length<40?e.message:'нет интернета');if(manual)toast('Нет связи с сервером')}
+ finally{syncing=false;updStatus();emptyHint()}
+}
+let syncT;function scheduleSync(){if(!cfg.url||!cfg.key)return;clearTimeout(syncT);syncT=setTimeout(()=>sync(false),4000)}
+window.addEventListener('online',()=>{if(pending()||meta.day!==today()||!liveCount())sync(false)});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&cfg.url&&meta.day!==today())sync(false)});
+function emptyHint(){const e=$('emptyHint');if(e)e.hidden=liveCount()>0}
+function renderServer(){
+ $('srvUrl').value=cfg.url;$('srvKey').value=cfg.key;updStatus();
+}
+$('srvNow').onclick=()=>sync(true);
+$('srvSave').onclick=()=>{const u=$('srvUrl').value.trim(),k=$('srvKey').value.trim();
+ if(u&&!/^https?:\/\/[^\s]+$/.test(u)){toast('Адрес должен начинаться с https://');return}
+ ls.set('nc-srv',{url:u,key:k});const changed=u!==cfg.url;cfg={url:u,key:k};if(changed){meta.since=0;meta.pushed=0;ls.set('nc-sync',meta)}toast('Сохранено');sync(true)};
+
+/* ---- резервная копия: экспорт / импорт ---- */
+function backup(){const d=new Date();return{app:'nano-cam',v:2,exported:`${today()} ${z2(d.getHours())}:${z2(d.getMinutes())}`,prices:{...P,...Object.fromEntries(CATS.map(c=>[c.k,live(c.k).map(({id,n,p})=>({id,n,p}))]))},history:hist}}
+$('exF').onclick=async()=>{
+ try{await saveFile(`nano-calc-${today()}.json`,'application/json',JSON.stringify(backup(),null,1))}catch(e){toast('Сохранение отменено')}};
 $('exC').onclick=async()=>{try{await copyText(JSON.stringify(backup()));toast('Данные скопированы — сохраните их, например, в Telegram')}catch(e){toast('Не удалось скопировать')}};
-const str=v=>typeof v==='string'?v.slice(0,300):'';const nn=v=>{const n=Number(v);return isFinite(n)&&n>=0?n:0};
+const okId=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,60}$/.test(v);
 function clean(o){
  if(!o||typeof o!=='object')throw 0;const src=o.prices||{};const pr={c5:nn(src.c5),c6:nn(src.c6),svc:src.svc==null?10:nn(src.svc)};
- CATS.forEach(c=>{pr[c.k]=Array.isArray(src[c.k])?src[c.k].filter(x=>x&&str(x.n).trim()).map(x=>({n:str(x.n).trim(),p:nn(x.p)})):[]});
+ CATS.forEach(c=>{pr[c.k]=Array.isArray(src[c.k])?src[c.k].filter(x=>x&&str(x.n).trim()).map(x=>({id:okId(x.id)?x.id:newId(),n:str(x.n).trim(),p:nn(x.p)})):[]});
  const hs=(Array.isArray(o.history)?o.history:[]).filter(h=>h&&typeof h==='object').map(h=>{
-  const rows={};LINES.forEach(L=>{const r=h.rows?.[L.k]||{};rows[L.k]={i:Number.isInteger(r.i)?r.i:-1,q:nn(r.q)}});
-  return{id:/^[A-Za-z0-9_-]{1,60}$/.test(h.id)?h.id:'q'+Date.now()+Math.random().toString(36).slice(2,6),
+  const rows={};LINES.forEach(L=>{const r=h.rows?.[L.k]||{};rows[L.k]=okId(r.id)?{id:r.id,q:nn(r.q)}:{i:Number.isInteger(r.i)?r.i:-1,q:nn(r.q)}});
+  return{id:okId(h.id)?h.id:'q'+now()+Math.random().toString(36).slice(2,6),
    obj:str(h.obj),cli:str(h.cli),tel:str(h.tel),note:str(h.note),c5:nn(h.c5),c6:nn(h.c6),dsc:Math.min(100,nn(h.dsc)),rows,
    items:(Array.isArray(h.items)?h.items:[]).map(x=>({n:str(x?.n),q:nn(x?.q),u:x?.u==='м'?'м':'шт',p:nn(x?.p),...(x?.svc?{svc:1}:{})})),
-   sub:nn(h.sub),dv:nn(h.dv),total:nn(h.total),cams:nn(h.cams),ts:nn(h.ts)||Date.now(),upd:nn(h.upd)||Date.now()}});
+   sub:nn(h.sub),dv:nn(h.dv),total:nn(h.total),cams:nn(h.cams),ts:nn(h.ts)||now(),upd:nn(h.upd)||now()}});
  if(!o.prices&&!hs.length)throw 0;return{pr,hs};
 }
 let pend=null;
 function preview(text){
- try{pend=clean(JSON.parse(text))}catch(e){pend=null;toast('Это не файл резервной копии NANO-CAM');return}
+ try{pend=clean(JSON.parse(text))}catch(e){pend=null;toast('Это не файл резервной копии Nano-calc');return}
  const nItems=CATS.reduce((a,c)=>a+pend.pr[c.k].length,0);
  $('imSum').textContent=`В копии: товаров — ${nItems}, смет — ${pend.hs.length}. Что сделать?`;$('imBox').hidden=false;$('imBox').scrollIntoView({block:'center'});
 }
 $('imF').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;if(f.size>5e6){toast('Файл слишком большой');return}preview(await f.text())};
 $('imTB').onclick=()=>preview($('imT').value.trim());
 $('imCancel').onclick=()=>{pend=null;$('imBox').hidden=true};
-async function putHist(list,replace){
- if(qcol){
-  if(replace){const keep=new Set(list.map(h=>h.id));for(const h of hist)if(!keep.has(h.id)){try{await qcol.doc(h.id).delete()}catch(e){}}}
-  let n=0;for(const{id,...rec}of list){try{await qcol.doc(id).set(rec);n++}catch(e){if(e?.code==='quota_exceeded'){toast('Хранилище заполнено');break}}}
-  return n}
- hist=replace?list.map(h=>({...h,loc:1})):[...list.map(h=>({...h,loc:1})),...hist];hist.sort((a,b)=>b.ts-a.ts);ls.set('nc-hist',hist);renderHist();return list.length;
-}
-async function doImport(replace){
- if(!pend)return;const{pr,hs}=pend;pend=null;$('imBox').hidden=true;$('imT').value='';toast('Импорт…');
- if(replace){P={...pr}}else{
-  CATS.forEach(c=>{pr[c.k].forEach(x=>{const ex=P[c.k].find(y=>y.n.toLowerCase()===x.n.toLowerCase());if(ex)ex.p=x.p;else P[c.k].push(x)})});
-  ['c5','c6','svc'].forEach(k=>{if(!P[k]&&pr[k])P[k]=pr[k]})}
- savePrices();renderPrices();refreshSelects();
+function doImport(replace){
+ if(!pend)return;const{pr,hs}=pend;pend=null;$('imBox').hidden=true;$('imT').value='';const ts=now();
+ CATS.forEach(c=>{
+  if(replace)P[c.k].forEach(x=>{if(!x.del&&!pr[c.k].some(y=>y.id===x.id)){x.del=1;x.upd=ts}});
+  pr[c.k].forEach(x=>{const ex=P[c.k].find(y=>y.id===x.id&&!y.del)||P[c.k].find(y=>!y.del&&y.n.toLowerCase()===x.n.toLowerCase());
+   if(ex){if(ex.p!==x.p||ex.n!==x.n){ex.p=x.p;ex.n=x.n;ex.upd=ts}}else P[c.k].push({id:x.id,n:x.n,p:x.p,upd:ts})})});
+ SK.forEach(k=>{if(replace||!P[k]){if(P[k]!==pr[k]){P[k]=pr[k];P.su[k]=ts}}});
+ savePrices();renderPrices();refreshSelects();emptyHint();
  const ids=new Set(hist.map(h=>h.id));const list=replace?hs:hs.filter(h=>!ids.has(h.id));
- const n=await putHist(list,replace);
- toast(`Готово: товары обновлены, смет загружено — ${n}`);
+ hist=replace?list:[...list,...hist];hist.sort((a,b)=>b.ts-a.ts);ls.set('nc-hist',hist);renderHist();
+ toast(`Готово: товары обновлены, смет загружено — ${list.length}`);
 }
 $('imMerge').onclick=()=>doImport(false);
-$('imRepl').onclick=async e=>{const b=e.target;if(b.dataset.arm!=='1'){b.dataset.arm='1';b.textContent='Точно заменить?';setTimeout(()=>{b.dataset.arm='';b.textContent='Заменить всё'},3000);return}
+$('imRepl').onclick=e=>{const b=e.target;if(b.dataset.arm!=='1'){b.dataset.arm='1';b.textContent='Точно заменить?';setTimeout(()=>{b.dataset.arm='';b.textContent='Заменить всё'},3000);return}
  b.dataset.arm='';b.textContent='Заменить всё';doImport(true)};
 
-/* ---- start: local first, then cloud ---- */
-const lp=ls.get('nc-prices');if(lp)P={...P,...lp};
+/* ---- старт: сначала база телефона, потом сервер ---- */
+const lp=ls.get('nc-prices');
+if(lp){const ts=now();P={...P,...lp};P.su=lp.su||{};
+ CATS.forEach(c=>{P[c.k]=(Array.isArray(P[c.k])?P[c.k]:[]).map(x=>x.id?x:{id:newId(),n:x.n,p:x.p,upd:ts})});
+ if(!lp.su)SK.forEach(k=>{if(P[k]&&!(k==='svc'&&P[k]===10))P.su[k]=ts});
+ ls.set('nc-prices',P)}
 hist=ls.get('nc-hist')||[];
-const dr=ls.get('nc-draft');curId=dr?.curId||null;fillForm(dr?.f);renderHist();
-const syncEl=$('sync');syncEl.textContent='Локально';
+const dr=ls.get('nc-draft');curId=dr?.curId||null;fillForm(dr?.f);renderHist();emptyHint();
 window.nanoBack=()=>{if(!$('ov').hidden){$('ov').hidden=true;return true}if($('v-calc').hidden){tab('calc');return true}return false};
 window.nanoToast=m=>toast(String(m));
-if(NA){syncEl.textContent='Данные на телефоне';$('qSh').hidden=false;$('qDl').hidden=false;$('exF').hidden=false}
+if(NA){$('qSh').hidden=false;$('qDl').hidden=false;$('exF').hidden=false}
+updStatus();
 (async()=>{
- if(NA||typeof claude==='undefined'){if(!NA)syncEl.textContent='Сохранение на устройстве';return}
- try{dl=await claude.use('downloads');if(dl){$('qDl').hidden=false;$('exF').hidden=false}}catch(e){}
- let user=null;try{db=await claude.use('db');user=await claude.use('user');uid=user?await user.id():null}catch(e){db=null}
- if(!db||!uid){syncEl.textContent='Сохранение на устройстве';return}
- const base=db.doc('data/users/'+uid+'/profile');sdoc=db.doc('data/users/'+uid+'/settings');qcol=base.collection('quotes');
- syncEl.textContent='Синхронизация…';
- try{const s=await sdoc.get();if(s.exists&&s.data().P){P={...DEF,...s.data().P};ls.set('nc-prices',P);refreshSelects()}else if(lp){sdoc.set({P:JSON.parse(JSON.stringify(P))}).catch(()=>{})}}catch(e){}
- const localOnly=hist.filter(h=>h.loc);
- const timer=setTimeout(()=>syncEl.textContent='Нет связи — данные могут быть устаревшими',10000);
- qcol.orderBy('ts','desc').limit(500).onSnapshot(snap=>{
-  if(!snap.metadata.fromCache){clearTimeout(timer);syncEl.textContent='Сохранено в облаке'}
-  hist=snap.docs.map(d=>({id:d.id,...d.data()}));ls.set('nc-hist',hist);renderHist()},
-  err=>{clearTimeout(timer);syncEl.textContent='Облако недоступно';qcol=null});
- // перенос смет, сохранённых до подключения облака
- for(const h of localOnly){const{id,loc,...rec}=h;try{const ex=await qcol.doc(id).get();if(!ex.exists)await qcol.doc(id).set(rec)}catch(e){break}}
+ let base={};try{const r=await fetch('config.json',{cache:'no-store'});if(r.ok)base=await r.json()}catch(e){}
+ const ov=ls.get('nc-srv');
+ cfg={url:String((ov&&ov.url)||base.url||''),key:String((ov&&ov.key)||base.key||'')};
+ renderServer();
+ if(cfg.url&&cfg.key&&(liveCount()===0||meta.day!==today()||pending()))sync(false);
 })();
+
 }
 </script>
 </body>

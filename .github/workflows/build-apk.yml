@@ -20,6 +20,14 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
+      - name: Server config
+        env:
+          NANO_API_KEY: ${{ secrets.NANO_API_KEY }}
+          NANO_SERVER_URL: ${{ secrets.NANO_SERVER_URL }}
+        run: |
+          python3 -c "import json,os;u=os.environ.get('NANO_SERVER_URL') or 'https://nanocalc.188-227-106-113.sslip.io';k=os.environ.get('NANO_API_KEY','');json.dump({'url':u if k else '','key':k},open('app/src/main/assets/config.json','w'))"
+          [ -n "$NANO_API_KEY" ] && echo "Server key: set" || echo "::warning::Секрет NANO_API_KEY не задан — приложение будет без сервера"
+
       - name: Build release APK
         run: |
           set -o pipefail
@@ -38,8 +46,8 @@ jobs:
       - name: Publish to Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: Nano-calc 1.0.${{ github.run_number }}
+          tag_name: v1.1.${{ github.run_number }}
+          name: Nano-calc 1.1.${{ github.run_number }}
           files: Nano-calc.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

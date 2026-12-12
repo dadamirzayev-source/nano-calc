@@ -1,0 +1,89 @@
+#!/bin/bash
+# Установка / обновление сервера Nano-calc (Ubuntu/Debian).
+# Запуск: bash get.sh КЛЮЧ   (ключ можно не указывать при обновлении)
+set -e
+KEY_ARG="$1"
+DIR=/opt/nano-calc
+REPO=https://github.com/dadamirzayev-source/nano-calc.git
+ENVF=/etc/nano-calc.env
+PORT=8091
+
+echo "=== Nano-calc: установка программ ==="
+export DEBIAN_FRONTEND=noninteractive
+command -v git >/dev/null && command -v python3 >/dev/null || { apt-get update -qq; apt-get install -y -qq git python3 curl >/dev/null; }
+
+echo "=== Загрузка кода ==="
+if [ -d "$DIR/.git" ]; then
+  git -C "$DIR" fetch -q --depth 1 origin main && git -C "$DIR" reset -q --hard origin/main
+else
+  rm -rf "$DIR"; git clone -q --depth 1 "$REPO" "$DIR"
+fi
+mkdir -p /var/lib/nano-calc
+
+echo "=== Настройки ==="
+OLDKEY=$(grep -s '^NANO_KEY=' "$ENVF" | cut -d= -f2-)
+KEY="${KEY_ARG:-$OLDKEY}"
+[ -n "$KEY" ] || KEY=$(python3 -c "import secrets;print(secrets.token_urlsafe(24))")
+PUBIP=$(curl -4 -s --max-time 6 https://api.ipify.org || true)
+[ -n "$PUBIP" ] || PUBIP=$(hostname -I | awk '{print $1}')
+DOMAIN=$(grep -s '^NANO_DOMAIN=' "$ENVF" | cut -d= -f2-)
+[ -n "$DOMAIN" ] || DOMAIN="nanocalc.${PUBIP//./-}.sslip.io"
+umask 077
+cat > "$ENVF" <<CFG
+NANO_KEY=$KEY
+NANO_DB=/var/lib/nano-calc/nano.db
+NANO_HOST=127.0.0.1
+NANO_PORT=$PORT
+NANO_DOMAIN=$DOMAIN
+CFG
+umask 022
+
+echo "=== Автозапуск ==="
+cp "$DIR/server/nano-calc.service" /etc/systemd/system/nano-calc.service
+chmod +x "$DIR/server/backup.sh"
+( crontab -l 2>/dev/null | grep -v nano-calc/server/backup.sh; echo "30 3 * * * $DIR/server/backup.sh" ) | crontab -
+systemctl daemon-reload
+systemctl enable nano-calc >/dev/null 2>&1
+systemctl restart nano-calc
+sleep 2
+
+echo "=== HTTPS: $DOMAIN ==="
+BUSY=$(ss -ltnp 2>/dev/null | grep -E ':(80|443)\s' | grep -v caddy || true)
+if [ -n "$BUSY" ]; then
+  echo "!!! Порты 80/443 заняты другой программой — HTTPS не настроен:"; echo "$BUSY"
+else
+  if ! command -v caddy >/dev/null; then
+    apt-get install -y -qq caddy >/dev/null 2>&1 || {
+      apt-get install -y -qq debian-keyring debian-archive-keyring apt-transport-https curl gpg >/dev/null
+      curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+      curl -1sLf https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt > /etc/apt/sources.list.d/caddy-stable.list
+      apt-get update -qq && apt-get install -y -qq caddy >/dev/null
+    }
+  fi
+  mkdir -p /etc/caddy
+  printf '%s {\n    encode gzip\n    reverse_proxy 127.0.0.1:%s\n}\n' "$DOMAIN" "$PORT" > /etc/caddy/nanocalc.caddy
+  if [ ! -f /etc/caddy/Caddyfile ] || grep -q '/usr/share/caddy' /etc/caddy/Caddyfile; then
+    echo "import /etc/caddy/nanocalc.caddy" > /etc/caddy/Caddyfile
+  elif ! grep -q 'nanocalc.caddy' /etc/caddy/Caddyfile; then
+    echo "import /etc/caddy/nanocalc.caddy" >> /etc/caddy/Caddyfile
+  fi
+  command -v ufw >/dev/null && ufw status | grep -q active && { ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; }
+  systemctl enable caddy >/dev/null 2>&1 || true
+  systemctl reload caddy 2>/dev/null || systemctl restart caddy
+fi
+
+OK=""
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  curl -s --max-time 5 "https://$DOMAIN/api/ping" | grep -q nano-calc && { OK=1; break; }; sleep 3
+done
+echo
+echo "=============================================="
+if systemctl is-active --quiet nano-calc; then
+  echo " Сервер Nano-calc работает."
+  [ -n "$OK" ] && echo " Проверка HTTPS: OK" || echo " HTTPS ещё не отвечает (сертификат может появиться через 1-2 минуты)."
+  echo " Адрес сервера: https://$DOMAIN"
+  echo " Ключ доступа:  $KEY"
+else
+  echo " !!! Сервер не запустился. Журнал: journalctl -u nano-calc -n 30"
+fi
+echo "=============================================="

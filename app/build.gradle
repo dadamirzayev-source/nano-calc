@@ -10,8 +10,8 @@ android {
         applicationId 'uz.nanocalc'
         minSdk 24
         targetSdk 35
-        versionCode 1
-        versionName '1.0'
+        versionCode System.getenv('GITHUB_RUN_NUMBER') ? (100 + System.getenv('GITHUB_RUN_NUMBER').toInteger()) : 2
+        versionName '1.1'
     }
 
     signingConfigs {

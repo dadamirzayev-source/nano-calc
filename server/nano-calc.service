@@ -1,0 +1,12 @@
+[Unit]
+Description=Nano-calc sync server
+After=network.target
+
+[Service]
+EnvironmentFile=/etc/nano-calc.env
+ExecStart=/usr/bin/python3 /opt/nano-calc/server/server.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
