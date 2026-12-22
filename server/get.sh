@@ -2,7 +2,7 @@
 # Установка / обновление сервера Nano-calc (Ubuntu/Debian).
 # Запуск: bash get.sh КЛЮЧ   (ключ можно не указывать при обновлении)
 set -e
-KEY_ARG="$1"
+KEY_ARG="$1"; BOT_ARG="$2"; ADMIN_ARG="$3"
 DIR=/opt/nano-calc
 REPO=https://github.com/dadamirzayev-source/nano-calc.git
 ENVF=/etc/nano-calc.env
@@ -28,6 +28,19 @@ PUBIP=$(curl -4 -s --max-time 6 https://api.ipify.org || true)
 [ -n "$PUBIP" ] || PUBIP=$(hostname -I | awk '{print $1}')
 DOMAIN=$(grep -s '^NANO_DOMAIN=' "$ENVF" | cut -d= -f2-)
 [ -n "$DOMAIN" ] || DOMAIN="nanocalc.${PUBIP//./-}.sslip.io"
+OLDBOT=$(grep -s '^BOT_TOKEN=' "$ENVF" | cut -d= -f2-)
+OLDADM=$(grep -s '^ADMIN_ID=' "$ENVF" | cut -d= -f2-)
+BOT="${BOT_ARG:-$OLDBOT}"; ADM="${ADMIN_ARG:-$OLDADM}"
+SUMAT=$(grep -s '^SUMMARY_AT=' "$ENVF" | cut -d= -f2-); SUMAT="${SUMAT:-09:00}"
+if [ -z "$BOT" ] && [ -r /dev/tty ]; then
+  echo
+  echo "Telegram-бот Nano-calc (для установщиков и ежедневной сводки)."
+  echo "Создайте НОВОГО бота у @BotFather (не используйте токен бота переводов) и вставьте токен."
+  read -r -p "Токен бота (Enter — пропустить): " BOT </dev/tty || true
+fi
+if [ -n "$BOT" ] && [ -z "$ADM" ] && [ -r /dev/tty ]; then
+  read -r -p "Ваш Telegram ID (узнать у @userinfobot): " ADM </dev/tty || true
+fi
 umask 077
 cat > "$ENVF" <<CFG
 NANO_KEY=$KEY
@@ -35,6 +48,10 @@ NANO_DB=/var/lib/nano-calc/nano.db
 NANO_HOST=127.0.0.1
 NANO_PORT=$PORT
 NANO_DOMAIN=$DOMAIN
+BOT_TOKEN=$BOT
+ADMIN_ID=$ADM
+SUMMARY_AT=$SUMAT
+TZ_OFFSET=5
 CFG
 umask 022
 
@@ -83,6 +100,13 @@ if systemctl is-active --quiet nano-calc; then
   [ -n "$OK" ] && echo " Проверка HTTPS: OK" || echo " HTTPS ещё не отвечает (сертификат может появиться через 1-2 минуты)."
   echo " Адрес сервера: https://$DOMAIN"
   echo " Ключ доступа:  $KEY"
+  if [ -n "$BOT" ]; then
+    BN=$(curl -s --max-time 8 "https://api.telegram.org/bot$BOT/getMe" | python3 -c "import json,sys;print(json.load(sys.stdin).get('result',{}).get('username',''))" 2>/dev/null)
+    [ -n "$BN" ] && echo " Telegram-бот:  @$BN (сводка каждый день в $SUMAT)" || echo " !!! Токен бота не подходит — проверьте его у @BotFather"
+    [ -n "$ADM" ] || echo " !!! Не указан ваш Telegram ID — сводка приходить не будет"
+  else
+    echo " Telegram-бот выключен (токен не указан). Повторите команду, чтобы добавить."
+  fi
 else
   echo " !!! Сервер не запустился. Журнал: journalctl -u nano-calc -n 30"
 fi
