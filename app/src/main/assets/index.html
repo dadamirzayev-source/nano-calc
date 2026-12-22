@@ -633,6 +633,7 @@ function rMore(){
    <div class="fld"><label for="srvKey">Ключ доступа</label><input id="srvKey" autocomplete="off" value="${esc(cfg.key)}"></div>
    <button class="b" id="srvSave">Сохранить и проверить</button></details>
  </div>
+ <div class="card" id="updCard"><h2>Обновление приложения</h2><p class="hint" id="updSt" style="margin-bottom:10px">${esc(updText())}</p><div class="row-b"><button class="b ${upd.avail?'p':''}" id="updBtn">${upd.avail?'Обновить до '+esc(upd.name):'Проверить обновления'}</button></div></div>
  <div class="card"><h2>Резервная копия</h2><p class="hint" style="margin-bottom:10px">Все данные одним файлом: склад, заказы, касса, баланс.</p>
   <div class="row-b"><button class="b d" id="exF" ${NA?'':'hidden'}>Экспорт в файл</button><button class="b" id="exC">Копировать текстом</button><button class="b" id="imB">Импорт из файла</button></div>
   <details class="mt"><summary>Импорт из текста</summary><textarea id="imT" placeholder="Вставьте текст резервной копии"></textarea><button class="b mt" id="imTB">Проверить</button></details>
@@ -643,6 +644,7 @@ $('v-more').addEventListener('change',e=>{if(e.target.id==='mSvc'){put('set',{..
 $('v-more').addEventListener('click',e=>{const t=e.target;
  if(t.id==='srvNow'){sync(true);return}
  if(t.id==='mCat'){catSheet();return}
+ if(t.id==='updBtn'){if(upd.avail)doUpdate();else checkUpdate(true);return}
  if(t.id==='srvSave'){const u=$('srvUrl').value.trim(),k=$('srvKey').value.trim();if(u&&!/^https?:\/\/\S+$/.test(u)){toast('Адрес должен начинаться с https://');return}
   ls.set('nc-srv',{url:u,key:k});if(u!==cfg.url){meta.since=0;meta.pushed=0;ls.set('nc-sync3',meta)}cfg={url:u,key:k};toast('Сохранено');sync(true);return}
  if(t.id==='iAdd'||t.closest('[data-ie]')){const ex=t.closest('[data-in]')?get('inst',t.closest('[data-in]').dataset.in):null;
@@ -697,6 +699,28 @@ function migrateOld(P,hist){
  return R;
 }
 
+/* ---------- обновление приложения ---------- */
+const REL='https://api.github.com/repos/dadamirzayev-source/nano-calc/releases/latest';
+let upd=Object.assign({avail:false,name:'',url:'',checked:0,err:''},ls.get('nc-upd')||{});
+function myVer(){if(!NA||!NA.version)return null;const[c,n]=String(NA.version()).split('|');return{code:+c||0,name:n||''}}
+function updText(){const v=myVer();if(!v)return'Обновление работает в приложении на телефоне.';
+ return `Установлена версия ${v.name||v.code}.`+(upd.avail?` Доступна новая версия ${upd.name}.`:upd.err?` Не удалось проверить (${upd.err}).`:upd.checked?` Это последняя версия (проверено ${tStr(upd.checked)}).`:'')}
+async function checkUpdate(manual){
+ const v=myVer();if(!v){if(manual)toast('Обновление работает в приложении на телефоне');return}
+ try{const r=await fetch(REL,{headers:{Accept:'application/vnd.github+json'},cache:'no-store'});if(!r.ok)throw new Error('GitHub '+r.status);
+  const d=await r.json();const m=String(d.tag_name||'').match(/(\d+)$/);const code=m?100+(+m[1]):0;
+  const a=(d.assets||[]).find(x=>/\.apk$/i.test(x.name||''));
+  upd={avail:!!(a&&code>v.code),name:String(d.tag_name||'').replace(/^v/,''),url:a?String(a.browser_download_url||''):'',checked:now(),err:''};
+ }catch(e){upd.err=e.name==='TypeError'?'нет интернета':String(e.message||'ошибка').slice(0,40);if(manual)toast('Не удалось проверить обновления')}
+ ls.set('nc-upd',upd);updBanner();if(view==='more')rMore();
+ if(manual&&!upd.err)toast(upd.avail?`Доступна версия ${upd.name}`:'У вас последняя версия');
+}
+function doUpdate(){if(!upd.url.startsWith('https://github.com/dadamirzayev-source/nano-calc/')){checkUpdate(true);return}NA.downloadUpdate(upd.url)}
+function updBanner(){let b=$('updBan');const v=myVer();const show=v&&upd.avail;
+ if(!show){if(b)b.remove();return}
+ if(!b){b=document.createElement('button');b.id='updBan';b.className='it';b.style.cssText='margin:0 0 12px;border-color:var(--pri)';b.onclick=doUpdate;document.querySelector('main').prepend(b)}
+ b.innerHTML=`<div><h3>Доступна новая версия ${esc(upd.name)}</h3><div class="m">Нажмите, чтобы скачать и установить. Данные сохранятся.</div></div><span class="badge calc">Обновить</span>`}
+
 /* ---------- старт ---------- */
 window.nanoBack=()=>{if(!$('qv').hidden){$('qv').hidden=true;return true}if(!$('ov').hidden){closeSheet();return true}
  if(view==='order'){flushOrder();curO=null;show('orders');return true}if(view==='rev'){revDraft=null;show('stock');return true}if(view!=='orders'){show('orders');return true}return false};
@@ -715,6 +739,7 @@ show('orders');updStatus();
  cfg={url:String((ov&&ov.url)||base.url||''),key:String((ov&&ov.key)||base.key||'')};
  updStatus();if(view==='more')rMore();
  if(cfg.url&&cfg.key&&(meta.day!==today()||pending()||!all('item').length))sync(false);
+ updBanner();if(myVer()&&dayKey(upd.checked||0)!==today())checkUpdate(false);
 })();
 
 }
