@@ -252,7 +252,7 @@ let syncing=false,lastErr='';
 function pending(){let n=0;KINDS.forEach(k=>Object.values(D[k]).forEach(d=>{if((d.upd||0)>meta.pushed)n++}));return n}
 function updStatus(){
  const p=pending();let h,s;
- if(!cfg.url||!cfg.key){h='Без сервера';s='Сервер не настроен — данные только на телефоне.'}
+ if(!cfg.url||!cfg.key){h='Без сервера';s=cfg.url?'Введите ключ доступа ниже («Адрес сервера и ключ») — пока данные только на телефоне.':'Сервер не настроен — данные только на телефоне.'}
  else if(syncing){h='Синхронизация…';s='Обмен данными с сервером…'}
  else if(lastErr){h=p?`Не отправлено: ${p}`:'Нет связи';s=`Нет связи с сервером (${lastErr}). Работаем с данными телефона${p?`, ждут отправки: ${p}`:''}.`}
  else if(meta.last){h=p?`Не отправлено: ${p}`:'Синхронизировано';s=`Последняя синхронизация: ${tStr(meta.last)}.${p?` Ждут отправки: ${p}.`:' Всё совпадает с сервером.'}`}
@@ -628,7 +628,7 @@ function rMore(){
   <p class="hint" id="srvSt" style="margin-bottom:10px">…</p>
   <button class="b p" id="srvNow">Синхронизировать сейчас</button>
   <p class="hint mt">Все данные хранятся на телефоне и на сервере. Раз в день при первом запуске и сразу после изменений (если есть интернет) программа обменивается данными с сервером. Без интернета всё работает как обычно.</p>
-  <details class="mt"><summary>Адрес сервера и ключ</summary>
+  <details class="mt" ${cfg.url&&!cfg.key?"open":""}><summary>Адрес сервера и ключ</summary>
    <div class="fld"><label for="srvUrl">Адрес сервера</label><input id="srvUrl" inputmode="url" placeholder="https://..." value="${esc(cfg.url)}"></div>
    <div class="fld"><label for="srvKey">Ключ доступа</label><input id="srvKey" autocomplete="off" value="${esc(cfg.key)}"></div>
    <button class="b" id="srvSave">Сохранить и проверить</button></details>

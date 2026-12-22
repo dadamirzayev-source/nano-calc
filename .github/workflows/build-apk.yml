@@ -25,8 +25,8 @@ jobs:
           NANO_API_KEY: ${{ secrets.NANO_API_KEY }}
           NANO_SERVER_URL: ${{ secrets.NANO_SERVER_URL }}
         run: |
-          python3 -c "import json,os;u=os.environ.get('NANO_SERVER_URL') or 'https://nanocalc.188-227-106-113.sslip.io';k=os.environ.get('NANO_API_KEY','');json.dump({'url':u if k else '','key':k},open('app/src/main/assets/config.json','w'))"
-          [ -n "$NANO_API_KEY" ] && echo "Server key: set" || echo "::warning::Секрет NANO_API_KEY не задан — приложение будет без сервера"
+          python3 -c "import json,os;u=os.environ.get('NANO_SERVER_URL') or 'https://nanocalc.188-227-106-113.sslip.io';k=os.environ.get('NANO_API_KEY','');json.dump({'url':u,'key':k},open('app/src/main/assets/config.json','w'))"
+          [ -n "$NANO_API_KEY" ] && echo "Server key: set" || echo "::warning::Секрет NANO_API_KEY не задан — ключ вводится в приложении"
 
       - name: Build release APK
         run: |
