@@ -278,7 +278,7 @@ async function sync(manual){
    D[x.kind][x.id]={...x.data,id:x.id,upd:up,...(x.del?{del:1}:{})};got++;
   }
   meta.since=+d.now||meta.since;meta.pushed=t0;meta.day=today();meta.last=now();if(typeof d.bot==='string')meta.bot=d.bot;ls.set('nc-sync3',meta);
-  saveDB();if(got)refreshBg(true);
+  saveDB();if(got)refreshBg(true);else if(view==='more'&&!busy())rMore();
   if(manual)toast(`Синхронизировано: отправлено ${changes.length}, получено ${got}`);
  }catch(e){lastErr=e.name==='AbortError'?'нет ответа':e.name==='TypeError'?'нет интернета':(e.message&&e.message.length<40?e.message:'нет интернета');if(manual)toast('Нет связи с сервером')}
  finally{syncing=false;updStatus()}
@@ -616,9 +616,9 @@ function rMore(){
  $('v-more').innerHTML=`<div class="hd"><h2>Настройки</h2></div>
  <div class="grid2"><div>
  <div class="card"><h2>Бригада установщиков</h2>
-  ${insts.map(i=>`<div class="kv" data-in="${esc(i.id)}"><span>${esc(i.n)} · ${esc(i.tel||'')} ${i.chat?'<span class="badge done">в боте</span>':'<span class="badge">не подключён</span>'}</span><span><button class="b sm" data-ie>Изм.</button></span></div>`).join('')||'<p class="hint">В бригаде пока никого нет. Добавьте установщиков — потом их можно назначать на заказы.</p>'}
+  ${insts.map(i=>`<div class="kv" data-in="${esc(i.id)}" style="align-items:center"><span>${esc(i.n)}${i.tel?' · '+esc(i.tel):''} ${i.chat?'<span class="badge done">в боте</span>':'<span class="badge">не подключён</span>'}</span><span class="row-b" style="flex-wrap:nowrap"><button class="b sm d" data-il>Ссылка</button><button class="b sm" data-ie>Изм.</button></span></div>`).join('')||'<p class="hint">В бригаде пока никого нет. Добавьте установщиков — потом их можно назначать на заказы.</p>'}
   <button class="b d sm mt" id="iAdd">+ Добавить в бригаду</button>
-  <p class="hint mt">Установщик открывает Telegram-бота${meta.bot?` <b>@${esc(meta.bot)}</b>`:''}, нажимает «Старт» и отправляет свой номер. Номер должен совпадать с указанным здесь. После этого бот присылает ему закреплённые заказы: что забрать со склада, без сумм.</p>
+  <p class="hint mt">Нажмите «Ссылка» и отправьте её установщику. Он открывает ссылку, нажимает «Старт» в боте${meta.bot?` <b>@${esc(meta.bot)}</b>`:''} — и подключён. После этого бот присылает ему закреплённые заказы: что забрать со склада, без сумм.</p>${meta.bot?'':'<p class="hint red mt">Telegram-бот на сервере пока не настроен — ссылки заработают после его настройки.</p>'}
  </div>
  <div class="card"><h2>Категории товаров</h2><p class="hint" style="margin-bottom:8px">${cats().map(c=>esc(c.n)).join(', ')}</p><button class="b sm" id="mCat">Изменить категории</button></div>
  <div class="card"><h2>Услуга по умолчанию</h2><div class="fld"><label for="mSvc">Монтаж, $ за камеру (для новых заказов)</label><input id="mSvc" type="number" min="0" step="0.01" value="${SET().svc??10}"></div></div>
@@ -646,15 +646,31 @@ $('v-more').addEventListener('click',e=>{const t=e.target;
  if(t.id==='updBtn'){if(upd.avail)doUpdate();else checkUpdate(true);return}
  if(t.id==='srvSave'){const u=$('srvUrl').value.trim(),k=$('srvKey').value.trim();if(u&&!/^https?:\/\/\S+$/.test(u)){toast('Адрес должен начинаться с https://');return}
   ls.set('nc-srv',{url:u,key:k});if(u!==cfg.url){meta.since=0;meta.pushed=0;ls.set('nc-sync3',meta)}cfg={url:u,key:k};toast('Сохранено');sync(true);return}
+ if(t.closest('[data-il]')){const i=get('inst',t.closest('[data-in]').dataset.in);if(i)linkSheet(i);return}
  if(t.id==='iAdd'||t.closest('[data-ie]')){const ex=t.closest('[data-in]')?get('inst',t.closest('[data-in]').dataset.in):null;
-  sheet(ex?'Установщик':'Новый установщик',`<div class="fld"><label for="f_n">Имя</label><input id="f_n" name="n" required value="${esc(ex?.n||'')}"></div><div class="fld"><label for="f_t">Телефон (как в Telegram)</label><input id="f_t" name="tel" inputmode="tel" required placeholder="+998 90 123 45 67" value="${esc(ex?.tel||'')}"></div>${ex?'<button type="button" class="b" id="fDel">Удалить установщика</button>':''}`,
-   f=>{const tel=fv(f,'tel');if(tel.replace(/\D/g,'').length<9){toast('Проверьте номер телефона');return false}put('inst',{...(ex||{id:newId('u')}),n:fv(f,'n'),tel},true);rMore()});
+  sheet(ex?'Установщик':'Новый установщик',`<div class="fld"><label for="f_n">Имя</label><input id="f_n" name="n" required value="${esc(ex?.n||'')}"></div><div class="fld"><label for="f_t">Телефон</label><input id="f_t" name="tel" inputmode="tel" placeholder="+998 90 123 45 67" value="${esc(ex?.tel||'')}"></div>${ex?'<button type="button" class="b" id="fDel">Удалить установщика</button>':''}`,
+   f=>{const tel=fv(f,'tel');if(tel&&tel.replace(/\D/g,'').length<9){toast('Проверьте номер телефона');return false}const doc={...(ex||{id:newId('u')}),n:fv(f,'n'),tel};if(!doc.code)doc.code=invCode();put('inst',doc,true);rMore();if(!ex)setTimeout(()=>linkSheet(get('inst',doc.id)),50)});
   const d=$('fDel');if(d)d.onclick=()=>confirmBtn(d,'Точно удалить?',()=>{remove('inst',ex.id);closeSheet();rMore()});return}
  if(t.id==='exF'){saveFile(`nano-calc-${today()}.json`,'application/json',JSON.stringify(backup(),null,1)).catch(()=>toast('Не удалось сохранить'));return}
  if(t.id==='exC'){copyText(JSON.stringify(backup())).then(()=>toast('Скопировано — сохраните, например, в Telegram'),()=>toast('Не удалось скопировать'));return}
  if(t.id==='imB'){$('imF').click();return}
  if(t.id==='imTB'){preview($('imT').value.trim());return}
 });
+
+function invCode(){const a='ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';let s='';const r=crypto.getRandomValues(new Uint8Array(14));r.forEach(x=>s+=a[x%a.length]);return s}
+function linkSheet(i){
+ if(!i.code){i={...i,code:invCode()};put('inst',i,true)}
+ const url=meta.bot?`https://t.me/${meta.bot}?start=${i.code}`:'';
+ const msg=`${i.n}, подключитесь к заказам Nano-calc: откройте ссылку и нажмите «Старт».\n${url}`;
+ sheet('Ссылка для '+i.n,meta.bot?`<p style="word-break:break-all"><b>${esc(url)}</b></p><p class="hint">Отправьте ссылку установщику. Ссылка личная — только для ${esc(i.n)}. ${i.chat?'Он уже подключён; по новой ссылке можно подключить другой телефон.':''}</p>
+  <div class="row-b mt">${NA?'<button type="button" class="b p" id="lSh">Отправить</button>':''}<button type="button" class="b" id="lCp">Копировать</button><button type="button" class="b" id="lNew">Новая ссылка</button></div>`
+  :`<p>Telegram-бот на сервере ещё не настроен, поэтому ссылку создать нельзя.</p><p class="hint mt">Запустите на компьютере команду установки сервера с токеном бота, затем нажмите здесь «Синхронизировать сейчас».</p><button type="button" class="b p mt" id="lSync">Синхронизировать сейчас</button>`,null);
+ const S=$('sheet');S.onclick=e=>{const id=e.target.id;
+  if(id==='lSh')NA.shareText(msg);
+  if(id==='lCp')copyText(msg).then(()=>toast('Ссылка скопирована'),()=>toast('Не удалось скопировать'));
+  if(id==='lNew')confirmBtn(e.target,'Старая ссылка перестанет работать. Создать?',()=>{const d={...get('inst',i.id),code:invCode()};put('inst',d,true);linkSheet(d);toast('Новая ссылка создана')});
+  if(id==='lSync'){closeSheet();sync(true).then(()=>{if(view==='more')rMore()})}};
+}
 
 /* ---------- резервная копия ---------- */
 function backup(){return{app:'nano-calc',v:3,exported:new Date().toISOString(),D}}

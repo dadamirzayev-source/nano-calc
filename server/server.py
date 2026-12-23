@@ -491,6 +491,34 @@ def handle(u):
                  " я присылаю сводку: баланс, должники и предупреждения.\nКоманда /svodka — сводка сейчас.\n"
                  "Сюда же приходят отметки установщиков о завершении работ.")
         return
+    mm = re.match(r"^/start\s+([A-Za-z0-9_-]{6,64})$", text)
+    if mm:
+        code = mm.group(1)
+        with LOCK, conn() as c:
+            found = None
+            for r in c.execute("SELECT id,data,upd FROM docs WHERE kind='inst' AND del=0"):
+                d = json.loads(r["data"])
+                if d.get("code") and hmac.compare_digest(str(d["code"]), code):
+                    d["id"], d["upd"] = r["id"], r["upd"]
+                    found = d
+                    break
+            if found:
+                old = found.get("chat")
+                found["chat"] = chat
+                server_put(c, "inst", found)
+                c.execute("UPDATE sent SET chat=? WHERE inst=?", (chat, found["id"]))
+        if found:
+            name = html.escape(found.get("n") or "")
+            send(chat, f"Готово, {name}! Вы подключены к Nano-calc.\nСюда будут приходить ваши заказы: что забрать со склада и куда ехать.\n/zakazy — активные заказы.",
+                 reply_markup={"remove_keyboard": True})
+            if old and old != chat:
+                send(old, "Ваш аккаунт Nano-calc подключён на другом Telegram. Здесь заказы больше приходить не будут.")
+            for a in ADMINS:
+                send(a, f"🔗 Установщик <b>{name}</b> подключился к боту по ссылке.")
+            send_orders(chat, found["id"])
+        else:
+            send(chat, "Ссылка недействительна. Попросите у владельца новую ссылку.")
+        return
     if "contact" in m:
         ct = m["contact"]
         if ct.get("user_id") != uid:
@@ -521,7 +549,7 @@ def handle(u):
         inst = inst_by_chat(c, chat)
         st = c.execute("SELECT order_id FROM state WHERE chat=?", (chat,)).fetchone()
     if not inst:
-        send(chat, "Здравствуйте! Чтобы получать заказы, отправьте свой номер телефона кнопкой ниже.",
+        send(chat, "Здравствуйте! Чтобы получать заказы, откройте ссылку-приглашение от владельца или отправьте свой номер кнопкой ниже.",
              reply_markup={"keyboard": [[{"text": "📱 Отправить мой номер", "request_contact": True}]],
                            "resize_keyboard": True, "one_time_keyboard": True})
         return
