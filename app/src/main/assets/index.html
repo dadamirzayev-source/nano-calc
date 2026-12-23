@@ -700,23 +700,24 @@ function migrateOld(P,hist){
 
 /* ---------- обновление приложения ---------- */
 const REL='https://api.github.com/repos/dadamirzayev-source/nano-calc/releases/latest';
-let upd=Object.assign({avail:false,name:'',url:'',checked:0,err:''},ls.get('nc-upd')||{});
+let upd=Object.assign({avail:false,code:0,name:'',url:'',checked:0,err:''},ls.get('nc-upd')||{});
+function updAvail(){const v=myVer();return !!(v&&upd.url&&upd.code>v.code)}
 function myVer(){if(!NA||!NA.version)return null;const[c,n]=String(NA.version()).split('|');return{code:+c||0,name:n||''}}
-function updText(){const v=myVer();if(!v)return'Обновление работает в приложении на телефоне.';
+function updText(){const v=myVer();if(!v)return'Обновление работает в приложении на телефоне.';upd.avail=updAvail();
  return `Установлена версия ${v.name||v.code}.`+(upd.avail?` Доступна новая версия ${upd.name}.`:upd.err?` Не удалось проверить (${upd.err}).`:upd.checked?` Это последняя версия (проверено ${tStr(upd.checked)}).`:'')}
 async function checkUpdate(manual){
  const v=myVer();if(!v){if(manual)toast('Обновление работает в приложении на телефоне');return}
  try{const r=await fetch(REL,{headers:{Accept:'application/vnd.github+json'},cache:'no-store'});if(!r.ok)throw new Error('GitHub '+r.status);
   const d=await r.json();const m=String(d.tag_name||'').match(/(\d+)$/);const code=m?100+(+m[1]):0;
   const a=(d.assets||[]).find(x=>/\.apk$/i.test(x.name||''));
-  upd={avail:!!(a&&code>v.code),name:String(d.tag_name||'').replace(/^v/,''),url:a?String(a.browser_download_url||''):'',checked:now(),err:''};
+  upd={code:a?code:0,avail:!!(a&&code>v.code),name:String(d.tag_name||'').replace(/^v/,''),url:a?String(a.browser_download_url||''):'',checked:now(),err:''};
  }catch(e){upd.err=e.name==='TypeError'?'нет интернета':String(e.message||'ошибка').slice(0,40);if(manual)toast('Не удалось проверить обновления')}
  ls.set('nc-upd',upd);updBanner();if(view==='more')rMore();
  if(manual&&!upd.err)toast(upd.avail?`Доступна версия ${upd.name}`:'У вас последняя версия');
 }
 function doUpdate(){if(!upd.url.startsWith('https://github.com/dadamirzayev-source/nano-calc/')){checkUpdate(true);return}
- sheet('Обновление до '+upd.name,`<ol style="padding-left:20px;margin:0;line-height:1.6"><li>Нажмите «Скачать» — файл скачается через браузер.</li><li>Откройте скачанный <b>Nano-calc.apk</b> (в уведомлениях или в «Загрузках»).</li><li>Нажмите «Обновить». Все данные сохранятся.</li></ol>`,()=>{NA.openUpdate(upd.url)},'Скачать')}
-function updBanner(){let b=$('updBan');const v=myVer();const show=v&&upd.avail;
+ sheet('Обновление до '+upd.name,`<ol style="padding-left:20px;margin:0;line-height:1.6"><li>Нажмите «Скачать» — начнётся загрузка (2,6 МБ).</li><li>Когда загрузка завершится, нажмите на уведомление <b>«Nano-calc: новая версия»</b> (или откройте файл в «Загрузках»).</li><li>Нажмите «Обновить». Все данные сохранятся.</li><li>Если Android спросит разрешение на установку — разрешите для «Загрузок»/«Файлов».</li></ol>`,()=>{NA.openUpdate(upd.url)},'Скачать')}
+function updBanner(){let b=$('updBan');upd.avail=updAvail();const show=upd.avail;
  if(!show){if(b)b.remove();return}
  if(!b){b=document.createElement('button');b.id='updBan';b.className='it';b.style.cssText='margin:0 0 12px;border-color:var(--pri)';b.onclick=doUpdate;document.querySelector('main').prepend(b)}
  b.innerHTML=`<div><h3>Доступна новая версия ${esc(upd.name)}</h3><div class="m">Нажмите, чтобы скачать. Данные сохранятся.</div></div><span class="badge calc">Обновить</span>`}
@@ -739,7 +740,7 @@ show('orders');updStatus();
  cfg={url:String((ov&&ov.url)||base.url||''),key:String((ov&&ov.key)||base.key||'')};
  updStatus();if(view==='more')rMore();
  if(cfg.url&&cfg.key&&(meta.day!==today()||pending()||!all('item').length))sync(false);
- updBanner();if(myVer()&&dayKey(upd.checked||0)!==today())checkUpdate(false);
+ updBanner();if(myVer()&&(!upd.code||now()-(upd.checked||0)>36e5))checkUpdate(false);
 })();
 
 }

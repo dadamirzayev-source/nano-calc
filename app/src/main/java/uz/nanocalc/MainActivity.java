@@ -155,6 +155,20 @@ public class MainActivity extends AppCompatActivity {
         public void openUpdate(String url) {
             runOnUiThread(() -> {
                 if (!url.startsWith("https://github.com/dadamirzayev-source/nano-calc/")) return;
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    try {
+                        String name = "Nano-calc-" + System.currentTimeMillis() / 1000 + ".apk";
+                        android.app.DownloadManager.Request r = new android.app.DownloadManager.Request(Uri.parse(url))
+                                .setTitle("Nano-calc: новая версия")
+                                .setDescription("Нажмите, чтобы установить")
+                                .setMimeType("application/vnd.android.package-archive")
+                                .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                                .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, name);
+                        ((android.app.DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
+                        toastJs("Скачиваю… Когда загрузка завершится, нажмите на уведомление «Nano-calc: новая версия»");
+                        return;
+                    } catch (Exception ignored) { }
+                }
                 try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
                 catch (Exception e) { toastJs("Не удалось открыть браузер"); }
             });
