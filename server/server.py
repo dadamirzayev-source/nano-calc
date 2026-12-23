@@ -243,7 +243,7 @@ def calc_all(D):
     debts = sum(x["debt"] for x in oc.values())
     deb = sum(f(e.get("s")) for e in D["entry"].values() if e.get("kind") == "debit")
     cred = sum(f(e.get("s")) for e in D["entry"].values() if e.get("kind") == "credit")
-    total = run + stock + debts + deb - cred
+    total = stock + debts + deb - cred  # касса в баланс не входит
     return {"sm": sm, "stock": stock, "cash": r2(run), "ev": ev, "last": last, "oc": oc,
             "debts": debts, "deb": deb, "cred": cred, "total": r2(total)}
 
@@ -296,8 +296,10 @@ def summary_text(save=False):
         D = load_all(c)
         B = calc_all(D)
         today = datetime.now(TZ).strftime("%Y-%m-%d")
-        prev = c.execute("SELECT total, day FROM snaps WHERE day<? ORDER BY day DESC LIMIT 1", (today,)).fetchone()
-        prev_total = prev["total"] if prev else None
+        prev = c.execute("SELECT data FROM snaps WHERE day<? ORDER BY day DESC LIMIT 1", (today,)).fetchone()
+        # считаем из составляющих: в старых снимках total включал кассу
+        p = json.loads(prev["data"]) if prev else None
+        prev_total = r2(p["stock"] + p["debts"] + p["deb"] - p["cred"]) if p else None
         W = warnings(D, B, prev_total)
         if save:
             c.execute("INSERT OR REPLACE INTO snaps VALUES(?,?,?)", (today, B["total"], json.dumps(
@@ -306,7 +308,7 @@ def summary_text(save=False):
     lines = [f"📊 <b>Сводка Nano-calc — {datetime.now(TZ).strftime('%d.%m.%Y')}</b>", ""]
     ch = f" (вчера {money(prev_total)}, {'+' if B['total'] - prev_total >= 0 else ''}{money(B['total'] - prev_total)})" if prev_total is not None else ""
     lines.append(f"💰 Баланс: <b>{money(B['total'])}</b>{ch}")
-    lines.append(f"   Касса {money(B['cash'])} · Склад {money(B['stock'])} · Долги клиентов {money(B['debts'])}")
+    lines.append(f"   Склад {money(B['stock'])} · Долги клиентов {money(B['debts'])}")
     lines.append(f"   Мне должны {money(B['deb'])} · Я должен {money(B['cred'])}")
     work = [o for o in D["order"].values() if o.get("status") == "work"]
     lines.append(f"📋 В процессе: {len(work)}")

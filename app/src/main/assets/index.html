@@ -219,7 +219,7 @@ function balance(){
  const deb=all('entry').filter(e=>e.kind==='debit').reduce((a,e)=>a+(+e.s||0),0);
  const cred=all('entry').filter(e=>e.kind==='credit').reduce((a,e)=>a+(+e.s||0),0);
  const c=cashCalc();
- return{cash:c.cash,stock,stockSell,debts,deb,cred,total:c.cash+stock+debts+deb-cred,cc:c,sm};
+ return{cash:c.cash,stock,stockSell,debts,deb,cred,total:stock+debts+deb-cred,cc:c,sm};
 }
 function warnings(){
  const W=[];const b=balance();
@@ -581,7 +581,6 @@ function rBal(){
  $('v-bal').innerHTML=`<div class="hd"><h2>Баланс</h2></div>
  <div class="grid2"><div>
   <div class="sum"><div class="lbl">Фактический баланс</div><div class="huge num">${money(b.total)}</div>
-   <div class="kv"><span>Касса (расчётная)</span><span class="num">${money(b.cash)}</span></div>
    <div class="kv"><span>Склад по закупке</span><span class="num">${money(b.stock)}</span></div>
    <div class="kv"><span>Долги клиентов</span><span class="num">${money(b.debts)}</span></div>
    <div class="kv"><span>Мне должны (дебет)</span><span class="num">${money(b.deb)}</span></div>
