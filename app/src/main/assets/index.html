@@ -715,11 +715,12 @@ async function checkUpdate(manual){
  ls.set('nc-upd',upd);updBanner();if(view==='more')rMore();
  if(manual&&!upd.err)toast(upd.avail?`Доступна версия ${upd.name}`:'У вас последняя версия');
 }
-function doUpdate(){if(!upd.url.startsWith('https://github.com/dadamirzayev-source/nano-calc/')){checkUpdate(true);return}NA.downloadUpdate(upd.url)}
+function doUpdate(){if(!upd.url.startsWith('https://github.com/dadamirzayev-source/nano-calc/')){checkUpdate(true);return}
+ sheet('Обновление до '+upd.name,`<ol style="padding-left:20px;margin:0;line-height:1.6"><li>Нажмите «Скачать» — файл скачается через браузер.</li><li>Откройте скачанный <b>Nano-calc.apk</b> (в уведомлениях или в «Загрузках»).</li><li>Нажмите «Обновить». Все данные сохранятся.</li></ol>`,()=>{NA.openUpdate(upd.url)},'Скачать')}
 function updBanner(){let b=$('updBan');const v=myVer();const show=v&&upd.avail;
  if(!show){if(b)b.remove();return}
  if(!b){b=document.createElement('button');b.id='updBan';b.className='it';b.style.cssText='margin:0 0 12px;border-color:var(--pri)';b.onclick=doUpdate;document.querySelector('main').prepend(b)}
- b.innerHTML=`<div><h3>Доступна новая версия ${esc(upd.name)}</h3><div class="m">Нажмите, чтобы скачать и установить. Данные сохранятся.</div></div><span class="badge calc">Обновить</span>`}
+ b.innerHTML=`<div><h3>Доступна новая версия ${esc(upd.name)}</h3><div class="m">Нажмите, чтобы скачать. Данные сохранятся.</div></div><span class="badge calc">Обновить</span>`}
 
 /* ---------- старт ---------- */
 window.nanoBack=()=>{if(!$('qv').hidden){$('qv').hidden=true;return true}if(!$('ov').hidden){closeSheet();return true}

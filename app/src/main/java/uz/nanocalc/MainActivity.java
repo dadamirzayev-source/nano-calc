@@ -1,15 +1,8 @@
 package uz.nanocalc;
 
 import android.annotation.SuppressLint;
-import android.app.DownloadManager;
-import android.content.BroadcastReceiver;
-import android.content.Context;
-import android.content.IntentFilter;
 import android.content.pm.PackageInfo;
 import android.os.Build;
-import android.os.Environment;
-import android.provider.Settings;
-import androidx.core.content.ContextCompat;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
@@ -43,61 +36,6 @@ public class MainActivity extends AppCompatActivity {
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
     private String pendingData;
-    private long updId = -1;
-    private boolean pendingInstall = false;
-
-    private File updFile() {
-        return new File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Nano-calc-update.apk");
-    }
-
-    private final BroadcastReceiver dlDone = new BroadcastReceiver() {
-        @Override
-        public void onReceive(Context c, Intent i) {
-            long id = i.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1);
-            if (id != updId) return;
-            updId = -1;
-            DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
-            int status = -1;
-            try (android.database.Cursor cur = dm.query(new DownloadManager.Query().setFilterById(id))) {
-                if (cur != null && cur.moveToFirst())
-                    status = cur.getInt(cur.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
-            } catch (Exception ignored) { }
-            if (status == DownloadManager.STATUS_SUCCESSFUL) installUpdate();
-            else toastJs("Не удалось скачать обновление");
-        }
-    };
-
-    private void installUpdate() {
-        File f = updFile();
-        if (!f.exists()) { toastJs("Файл обновления не найден"); return; }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
-            pendingInstall = true;
-            toastJs("Разрешите установку обновлений для Nano-calc и вернитесь назад");
-            try {
-                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
-            } catch (Exception ignored) { }
-            return;
-        }
-        pendingInstall = false;
-        Uri uri = FileProvider.getUriForFile(this, "uz.nanocalc.files", f);
-        Intent i = new Intent(Intent.ACTION_VIEW);
-        i.setDataAndType(uri, "application/vnd.android.package-archive");
-        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-        try { startActivity(i); } catch (Exception e) { toastJs("Не удалось открыть установщик"); }
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (pendingInstall && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getPackageManager().canRequestPackageInstalls()))
-            installUpdate();
-    }
-
-    @Override
-    protected void onDestroy() {
-        try { unregisterReceiver(dlDone); } catch (Exception ignored) { }
-        super.onDestroy();
-    }
 
     // Выбор файла для импорта
     private final ActivityResultLauncher<Intent> pickFile = registerForActivityResult(
@@ -177,7 +115,6 @@ public class MainActivity extends AppCompatActivity {
         });
 
         web.addJavascriptInterface(new Bridge(), "NanoApp");
-        ContextCompat.registerReceiver(this, dlDone, new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE), ContextCompat.RECEIVER_EXPORTED);
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
@@ -215,23 +152,11 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
-        public void downloadUpdate(String url) {
+        public void openUpdate(String url) {
             runOnUiThread(() -> {
                 if (!url.startsWith("https://github.com/dadamirzayev-source/nano-calc/")) return;
-                if (updId != -1) { toastJs("Обновление уже скачивается"); return; }
-                try {
-                    File f = updFile();
-                    if (f.exists()) f.delete();
-                    DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url))
-                            .setTitle("Nano-calc: обновление")
-                            .setMimeType("application/vnd.android.package-archive")
-                            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
-                            .setDestinationInExternalFilesDir(MainActivity.this, Environment.DIRECTORY_DOWNLOADS, "Nano-calc-update.apk");
-                    updId = ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
-                    toastJs("Скачиваю обновление…");
-                } catch (Exception e) {
-                    toastJs("Не удалось начать скачивание");
-                }
+                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+                catch (Exception e) { toastJs("Не удалось открыть браузер"); }
             });
         }
 
