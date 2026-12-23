@@ -18,6 +18,10 @@ TG_API = os.environ.get("TG_API", "https://api.telegram.org")
 DEPLOY_KEY = os.environ.get("DEPLOY_KEY", "")
 FILES = os.environ.get("NANO_FILES", os.path.join(os.path.dirname(DB) or ".", "files"))
 APK = os.path.join(FILES, "Nano-calc.apk")
+HB_URL = os.environ.get("HISSOBOT_URL", "http://127.0.0.1:8010").rstrip("/")
+HB_PASSWORD = os.environ.get("HISSOBOT_PASSWORD", "")
+HB_CLIENT = os.environ.get("HISSOBOT_CLIENT", "Aziz Nano")
+HB_LABEL = os.environ.get("HISSOBOT_LABEL", "Olim ako")
 APK_META = os.path.join(FILES, "app.json")
 BUNDLE = os.path.join(FILES, "server-bundle.tar.gz")
 
@@ -157,7 +161,8 @@ def sync(body):
             docs.append({"kind": r["kind"], "id": r["id"], "upd": r["upd"], "del": r["del"], "data": json.loads(r["data"])})
     for t in touched:
         NOTIFY.put(t)
-    return {"now": now, "docs": docs, "bot": BOT_NAME[0]}
+    e = hb_ext() if HB_PASSWORD else None
+    return {"now": now, "docs": docs, "bot": BOT_NAME[0], "ext": [e] if e else []}
 
 
 # ---------------------------------------------------------------- расчёты (как в приложении)
@@ -250,6 +255,12 @@ def calc_all(D):
     debts = sum(x["debt"] for x in oc.values())
     deb = sum(f(e.get("s")) for e in D["entry"].values() if e.get("kind") == "debit")
     cred = sum(f(e.get("s")) for e in D["entry"].values() if e.get("kind") == "credit")
+    ext = hb_ext() if HB_PASSWORD else None
+    if ext and ext.get("total") is not None:
+        if ext["total"] > 0:
+            cred += ext["total"]   # клиент в долгу в My-Hissobot → «Я должен»
+        else:
+            deb += -ext["total"]   # предоплата → «Мне должны»
     total = stock + debts + deb - cred  # касса в баланс не входит
     return {"sm": sm, "stock": stock, "cash": r2(run), "ev": ev, "last": last, "oc": oc,
             "debts": debts, "deb": deb, "cred": cred, "total": r2(total)}
@@ -317,6 +328,13 @@ def summary_text(save=False):
     lines.append(f"💰 Баланс: <b>{money(B['total'])}</b>{ch}")
     lines.append(f"   Склад {money(B['stock'])} · Долги клиентов {money(B['debts'])}")
     lines.append(f"   Мне должны {money(B['deb'])} · Я должен {money(B['cred'])}")
+    ext = hb_ext() if HB_PASSWORD else None
+    if ext:
+        if ext.get("total") is not None:
+            side = "я должен" if ext["total"] > 0 else "мне должны"
+            lines.append(f"   {e(ext['label'])} (My-Hissobot): {money(abs(ext['total']))} — {side}" + (f" ⚠️ {e(ext['err'])}" if ext.get("err") else ""))
+        elif ext.get("err"):
+            lines.append(f"   {e(ext['label'])}: ⚠️ {e(ext['err'])}")
     work = [o for o in D["order"].values() if o.get("status") == "work"]
     lines.append(f"📋 В процессе: {len(work)}")
     debtors = sorted([(o, B["oc"][oid]["debt"]) for oid, o in D["order"].items() if B["oc"][oid]["debt"] > 0], key=lambda x: -x[1])
@@ -336,6 +354,108 @@ def summary_text(save=False):
     else:
         lines.append("✅ Замечаний нет.")
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- My-Hissobot: долг клиента
+HB = {"ext": None, "login": None}
+
+
+def hb_req(method, path, token=None, body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(HB_URL + path, data=data, method=method,
+                                 headers={"Content-Type": "application/json", **({"Authorization": "Bearer " + token} if token else {})})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return r.status, json.loads(r.read() or b"null")
+    except urllib.error.HTTPError as ex:
+        try:
+            return ex.code, json.loads(ex.read() or b"null")
+        except ValueError:
+            return ex.code, None
+
+
+def hb_norm(s):
+    return re.sub(r"\s+", " ", str(s or "")).strip().lower()
+
+
+def hb_fetch():
+    """Берёт итог клиента в $ (плюс — клиент должен, минус — предоплата). Возвращает dict для приложения."""
+    with conn() as c:
+        token = kv_get(c, "hb_token", "")
+    if not token:
+        return hb_login()
+    st, L = hb_req("GET", "/api/clients", token)
+    if st == 401:
+        with conn() as c:
+            kv_set(c, "hb_token", "")
+        return hb_login()
+    if st != 200 or not isinstance(L, list):
+        raise RuntimeError(f"My-Hissobot ответил {st}")
+    cl = next((x for x in L if hb_norm(x.get("name")) == hb_norm(HB_CLIENT)), None)
+    if not cl:
+        return {"label": HB_LABEL, "err": f"Клиент «{HB_CLIENT}» не найден в My-Hissobot"}
+    st, card = hb_req("GET", f"/api/clients/{cl['id']}", token)
+    bal = cl.get("balance") or {}
+    usd, uzs = f(bal.get("USD")), f(bal.get("UZS"))
+    total = f(card.get("total_usd")) if st == 200 and card and card.get("total_usd") is not None else None
+    rate = f((card or {}).get("rate", {}).get("usd_uzs")) if st == 200 and card and card.get("rate") else 0
+    if total is None:
+        total = usd + (uzs / rate if rate else 0)
+    return {"label": HB_LABEL, "client": cl.get("name"), "total": r2(total), "usd": r2(usd), "uzs": r2(uzs),
+            "rate": rate, "ts": int(time.time() * 1000)}
+
+
+def hb_login():
+    if not HB_PASSWORD:
+        return {"label": HB_LABEL, "err": "Не задан пароль My-Hissobot (HISSOBOT_PASSWORD)"}
+    lg = HB["login"]
+    if lg and time.time() - lg["t"] < 600:
+        st, r = hb_req("GET", f"/api/auth/login/{lg['id']}")
+        if st == 200 and r and r.get("status") == "approved" and r.get("token"):
+            with conn() as c:
+                kv_set(c, "hb_token", r["token"])
+            HB["login"] = None
+            for a in ADMINS:
+                send(a, "🔗 Nano-calc подключён к My-Hissobot.")
+            return hb_fetch()
+        if st == 200 and r and r.get("status") in ("pending",):
+            return {"label": HB_LABEL, "err": "Ждём «Разрешить» в боте My-Hissobot"}
+        HB["login"] = None
+        return {"label": HB_LABEL, "err": "Вход в My-Hissobot отклонён или устарел"}
+    st, r = hb_req("POST", "/api/auth/login", body={"password": HB_PASSWORD, "device": "Nano-calc сервер"})
+    if st != 200 or not r or not r.get("request_id"):
+        return {"label": HB_LABEL, "err": (r or {}).get("detail") or (r or {}).get("error") or f"Вход в My-Hissobot: ошибка {st}"}
+    HB["login"] = {"id": r["request_id"], "t": time.time()}
+    if r.get("status") == "approved":
+        return hb_login()
+    for a in ADMINS:
+        send(a, "🔐 Nano-calc просит вход в My-Hissobot, чтобы показывать долг «" + html.escape(HB_CLIENT) +
+             "». Нажмите «✅ Разрешить» в боте My-Hissobot.")
+    return {"label": HB_LABEL, "err": "Ждём «Разрешить» в боте My-Hissobot"}
+
+
+def hb_loop():
+    while True:
+        try:
+            e = hb_fetch()
+        except Exception as ex:  # noqa
+            old = HB["ext"] or {}
+            e = {**{k: v for k, v in old.items() if k != "err"}, "label": HB_LABEL, "err": "Нет связи с My-Hissobot"}
+            log("hissobot error", ex)
+        if e.get("err") and HB["ext"] and HB["ext"].get("total") is not None:
+            e = {**HB["ext"], "err": e["err"]}
+        HB["ext"] = e
+        with conn() as c:
+            kv_set(c, "hb_ext", json.dumps(e, ensure_ascii=False))
+        time.sleep(30 if HB["login"] else 600)
+
+
+def hb_ext():
+    if HB["ext"] is None:
+        with conn() as c:
+            v = kv_get(c, "hb_ext", "")
+        HB["ext"] = json.loads(v) if v else None
+    return HB["ext"]
 
 
 # ---------------------------------------------------------------- доступ устройств
@@ -883,6 +1003,8 @@ if __name__ == "__main__":
         raise SystemExit("NANO_KEY не задан")
     init()
     threading.Thread(target=notify_worker, daemon=True).start()
+    if HB_PASSWORD:
+        threading.Thread(target=hb_loop, daemon=True).start()
     if BOT_TOKEN:
         threading.Thread(target=bot_loop, daemon=True).start()
         if ADMINS:

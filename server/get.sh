@@ -36,6 +36,14 @@ OLDADM=$(grep -s '^ADMIN_ID=' "$ENVF" | cut -d= -f2-)
 BOT="${BOT_ARG:-$OLDBOT}"; ADM="${ADMIN_ARG:-$OLDADM}"
 SUMAT=$(grep -s '^SUMMARY_AT=' "$ENVF" | cut -d= -f2-); SUMAT="${SUMAT:-09:00}"
 OLDDEP=$(grep -s '^DEPLOY_KEY=' "$ENVF" | cut -d= -f2-); DEP="${DEPLOY_ARG:-$OLDDEP}"
+HBP=$(grep -s '^HISSOBOT_PASSWORD=' "$ENVF" | cut -d= -f2-)
+HBC=$(grep -s '^HISSOBOT_CLIENT=' "$ENVF" | cut -d= -f2-); HBC="${HBC:-Aziz Nano}"
+HBL=$(grep -s '^HISSOBOT_LABEL=' "$ENVF" | cut -d= -f2-); HBL="${HBL:-Olim ako}"
+if [ -z "$HBP" ] && [ -r /dev/tty ]; then
+  echo
+  echo "Связь с My-Hissobot (долг клиента «$HBC» в балансе как «$HBL»)."
+  read -r -s -p "Пароль владельца My-Hissobot (Enter — пропустить): " HBP </dev/tty || true; echo
+fi
 if [ -z "$BOT" ] && [ -r /dev/tty ]; then
   echo
   echo "Telegram-бот Nano-calc (для установщиков и ежедневной сводки)."
@@ -57,6 +65,10 @@ ADMIN_ID=$ADM
 SUMMARY_AT=$SUMAT
 TZ_OFFSET=5
 DEPLOY_KEY=$DEP
+HISSOBOT_URL=http://127.0.0.1:8010
+HISSOBOT_PASSWORD=$HBP
+HISSOBOT_CLIENT=$HBC
+HISSOBOT_LABEL=$HBL
 NANO_FILES=/var/lib/nano-calc/files
 CFG
 umask 022
@@ -110,6 +122,7 @@ if systemctl is-active --quiet nano-calc; then
     BN=$(curl -s --max-time 8 "https://api.telegram.org/bot$BOT/getMe" | python3 -c "import json,sys;print(json.load(sys.stdin).get('result',{}).get('username',''))" 2>/dev/null)
     [ -n "$BN" ] && echo " Telegram-бот:  @$BN (сводка каждый день в $SUMAT)" || echo " !!! Токен бота не подходит — проверьте его у @BotFather"
     [ -n "$ADM" ] || echo " !!! Не указан ваш Telegram ID — сводка приходить не будет"
+    [ -n "$HBP" ] && echo " My-Hissobot: подключение — нажмите «Разрешить» в боте My-Hissobot" || echo " My-Hissobot: не подключён (пароль не указан)"
   else
     echo " Telegram-бот выключен (токен не указан). Повторите команду, чтобы добавить."
   fi

@@ -241,7 +241,8 @@ function balance(){
  const deb=all('entry').filter(e=>e.kind==='debit').reduce((a,e)=>a+(+e.s||0),0);
  const cred=all('entry').filter(e=>e.kind==='credit').reduce((a,e)=>a+(+e.s||0),0);
  const c=cashCalc();
- return{cash:c.cash,stock,stockSell,debts,deb,cred,total:stock+debts+deb-cred,cc:c,sm};
+ const ext=(meta.ext||[]).filter(x=>x.total!=null);let xd=0,xc=0;ext.forEach(x=>{if(x.total>0)xc+=x.total;else xd+=-x.total});
+ return{cash:c.cash,stock,stockSell,debts,deb:deb+xd,cred:cred+xc,total:stock+debts+deb+xd-cred-xc,cc:c,sm,ext};
 }
 function warnings(){
  const W=[];const b=balance();
@@ -299,7 +300,7 @@ async function sync(manual){
    if(loc&&(loc.upd||0)>up&&loc.upd>t0)continue;
    D[x.kind][x.id]={...x.data,id:x.id,upd:up,...(x.del?{del:1}:{})};got++;
   }
-  meta.since=+d.now||meta.since;meta.pushed=t0;meta.day=today();meta.last=now();if(typeof d.bot==='string')meta.bot=d.bot;ls.set('nc-sync3',meta);
+  meta.since=+d.now||meta.since;meta.pushed=t0;meta.day=today();meta.last=now();if(typeof d.bot==='string')meta.bot=d.bot;if(Array.isArray(d.ext))meta.ext=d.ext.filter(x=>x&&typeof x==='object').map(x=>({label:str(x.label,60)||'—',total:x.total==null?null:+x.total,usd:+x.usd||0,uzs:+x.uzs||0,ts:+x.ts||0,err:str(x.err,120)}));ls.set('nc-sync3',meta);
   saveDB();if(got)refreshBg(true);else if(view==='more'&&!busy())rMore();
   if(manual)toast(`Синхронизировано: отправлено ${changes.length}, получено ${got}`);
  }catch(e){lastErr=e.name==='AbortError'?'нет ответа':e.name==='TypeError'?'нет интернета':(e.message&&e.message.length<40?e.message:'нет интернета');if(manual)toast('Нет связи с сервером')}
@@ -599,6 +600,9 @@ function rBal(){
  const m0=new Date();m0.setDate(1);m0.setHours(0,0,0,0);
  let mPaid=0,mProfit=0;all('order').forEach(o=>{const c=oCalc(o);const p=(o.pays||[]).filter(x=>x.ts>=m0).reduce((a,x)=>a+(+x.s||0),0);if(p){mPaid+=p;mProfit+=c.total?p*(c.plan/c.total):0}});
  const ev=b.cc.ev.slice(-12).reverse();
+ const extRow=x=>`<div class="kv"><span>${esc(x.label)} <span class="badge">My-Hissobot</span><br><small class="hint">${x.uzs?`${money(x.usd)} и ${Math.round(x.uzs).toLocaleString('ru-RU')} сум · `:''}${x.ts?'обновлено '+tStr(x.ts):''}${x.err?' · '+esc(x.err):''}</small></span><span class="num">${money(Math.abs(x.total))}</span></div>`;
+ const extErr=(meta.ext||[]).filter(x=>x.total==null&&x.err).map(x=>`<div class="kv"><span>${esc(x.label)} <span class="badge">My-Hissobot</span></span><span class="hint">${esc(x.err)}</span></div>`).join('');
+ const xDeb=b.ext.filter(x=>x.total<=0).map(extRow).join(''),xCred=b.ext.filter(x=>x.total>0).map(extRow).join('');
  const entryRow=e=>`<div class="kv" data-en="${esc(e.id)}"><span>${esc(e.n)}</span><span class="num">${money(e.s)} <button class="b sm" data-ee>Изм.</button></span></div>`;
  $('v-bal').innerHTML=`<div class="hd"><h2>Баланс</h2></div>
  <div class="grid2"><div>
@@ -613,8 +617,8 @@ function rBal(){
  </div><div>
   <div class="card"><h2>Касса</h2><div class="row-b"><button class="b d sm" data-cash="in">+ Приход денег</button><button class="b d sm" data-cash="out">− Расход</button><button class="b sm" data-cash="check">Пересчёт кассы</button></div>
    <div class="mt">${ev.map(e=>`<div class="kv"><span>${dStr(e.ts)} · ${esc(e.n)}${e.first?' (начальный остаток)':''}${e.chk!=null&&e.diff?` <b class="red">(${money(e.diff)})</b>`:''}</span><span class="num">${e.chk!=null?'= '+money(e.chk):(e.s>0?'+':'')+money(e.s)}${e.id?` <button class="b sm" data-cdel="${esc(e.id)}" aria-label="Удалить">×</button>`:''}</span></div>`).join('')||'<p class="hint">Операций пока нет. Начните с «Пересчёт кассы» — впишите, сколько денег на руках.</p>'}</div></div>
-  <div class="card"><h2>Мне должны (дебет)</h2>${deb.map(entryRow).join('')||'<p class="hint">Пусто</p>'}<button class="b sm mt" data-ent="debit">+ Добавить</button></div>
-  <div class="card"><h2>Я должен (кредит)</h2>${cred.map(entryRow).join('')||'<p class="hint">Пусто</p>'}<button class="b sm mt" data-ent="credit">+ Добавить</button></div>
+  <div class="card"><h2>Мне должны (дебет)</h2>${deb.map(entryRow).join('')+xDeb||'<p class="hint">Пусто</p>'}<button class="b sm mt" data-ent="debit">+ Добавить</button></div>
+  <div class="card"><h2>Я должен (кредит)</h2>${cred.map(entryRow).join('')+xCred+extErr||'<p class="hint">Пусто</p>'}<button class="b sm mt" data-ent="credit">+ Добавить</button></div>
  </div></div>`;
 }
 $('v-bal').addEventListener('click',e=>{const t=e.target;
