@@ -20,6 +20,9 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.biometric.BiometricManager;
+import androidx.biometric.BiometricPrompt;
+import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import androidx.webkit.WebViewAssetLoader;
 import android.webkit.WebViewClient;
@@ -130,6 +133,44 @@ public class MainActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onPause() {
+        super.onPause();
+        if (web != null) web.evaluateJavascript("window.nanoPause&&nanoPause()", null);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (web != null) web.evaluateJavascript("window.nanoResume&&nanoResume()", null);
+    }
+
+    private static final int BIO = BiometricManager.Authenticators.BIOMETRIC_STRONG | BiometricManager.Authenticators.BIOMETRIC_WEAK;
+
+    private void bioResult(boolean ok) {
+        web.post(() -> web.evaluateJavascript("window.nanoBio&&nanoBio(" + ok + ")", null));
+    }
+
+    private void bioPrompt() {
+        try {
+            BiometricPrompt p = new BiometricPrompt(this, ContextCompat.getMainExecutor(this), new BiometricPrompt.AuthenticationCallback() {
+                @Override
+                public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult r) { bioResult(true); }
+
+                @Override
+                public void onAuthenticationError(int code, CharSequence msg) { bioResult(false); }
+            });
+            p.authenticate(new BiometricPrompt.PromptInfo.Builder()
+                    .setTitle("Вход в Nano-calc")
+                    .setSubtitle("Приложите палец")
+                    .setNegativeButtonText("Ввести PIN")
+                    .setAllowedAuthenticators(BIO)
+                    .build());
+        } catch (Exception e) {
+            bioResult(false);
+        }
+    }
+
+    @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         web.saveState(out);
@@ -149,6 +190,18 @@ public class MainActivity extends AppCompatActivity {
                 long code = Build.VERSION.SDK_INT >= 28 ? p.getLongVersionCode() : p.versionCode;
                 return code + "|" + p.versionName;
             } catch (Exception e) { return "0|"; }
+        }
+
+        @JavascriptInterface
+        public boolean bioAvailable() {
+            try {
+                return BiometricManager.from(MainActivity.this).canAuthenticate(BIO) == BiometricManager.BIOMETRIC_SUCCESS;
+            } catch (Exception e) { return false; }
+        }
+
+        @JavascriptInterface
+        public void bioAuth() {
+            runOnUiThread(MainActivity.this::bioPrompt);
         }
 
         @JavascriptInterface

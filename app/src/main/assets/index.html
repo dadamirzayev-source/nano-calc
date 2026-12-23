@@ -147,6 +147,16 @@ details summary{cursor:pointer;color:var(--pri);font-weight:600;min-height:40px;
    <button class="b" id="lkKeyB" style="width:100%">Войти</button></details>
  </div>
 </div>
+<div id="pin" hidden style="position:fixed;inset:0;z-index:40;background:var(--deep);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;gap:14px">
+ <div id="pinLogo"></div>
+ <h1 id="pinT" style="font-size:24px;text-align:center">Введите PIN</h1>
+ <div id="pinD" style="display:flex;gap:14px;min-height:20px"></div>
+ <div id="pinM" style="color:#ffb3b0;min-height:22px;text-align:center;font-size:15px"></div>
+ <div id="pinK" style="display:grid;grid-template-columns:repeat(3,76px);gap:14px">
+  <button data-pk="1" style="height:76px;border-radius:50%;border:1px solid #ffffff30;background:#ffffff10;color:#fff;font-size:28px;font-weight:600">1</button><button data-pk="2" style="height:76px;border-radius:50%;border:1px solid #ffffff30;background:#ffffff10;color:#fff;font-size:28px;font-weight:600">2</button><button data-pk="3" style="height:76px;border-radius:50%;border:1px solid #ffffff30;background:#ffffff10;color:#fff;font-size:28px;font-weight:600">3</button><button data-pk="4" style="height:76px;border-radius:50%;border:1px solid #ffffff30;background:#ffffff10;color:#fff;font-size:28px;font-weight:600">4</button><button data-pk="5" style="height:76px;border-radius:50%;border:1px solid #ffffff30;background:#ffffff10;color:#fff;font-size:28px;font-weight:600">5</button><button data-pk="6" style="height:76px;border-radius:50%;border:1px solid #ffffff30;background:#ffffff10;color:#fff;font-size:28px;font-weight:600">6</button><button data-pk="7" style="height:76px;border-radius:50%;border:1px solid #ffffff30;background:#ffffff10;color:#fff;font-size:28px;font-weight:600">7</button><button data-pk="8" style="height:76px;border-radius:50%;border:1px solid #ffffff30;background:#ffffff10;color:#fff;font-size:28px;font-weight:600">8</button><button data-pk="9" style="height:76px;border-radius:50%;border:1px solid #ffffff30;background:#ffffff10;color:#fff;font-size:28px;font-weight:600">9</button><span></span><button data-pk="0" style="height:76px;border-radius:50%;border:1px solid #ffffff30;background:#ffffff10;color:#fff;font-size:28px;font-weight:600">0</button><button data-pk="del" aria-label="Стереть" style="height:76px;border-radius:50%;border:0;background:none;color:#fff;font-size:26px">⌫</button>
+ </div>
+ <div style="display:flex;gap:18px;margin-top:6px"><button id="pinBio" hidden style="background:none;border:0;color:#9cc2ff;font-weight:700;min-height:44px">Войти по отпечатку</button><button id="pinForgot" style="background:none;border:0;color:#9cc2ff;min-height:44px">Забыли PIN?</button><button id="pinCancel" hidden style="background:none;border:0;color:#9cc2ff;min-height:44px">Отмена</button></div>
+</div>
 <div class="toast" id="toast" hidden></div>
 <input type="file" id="imF" accept=".json,application/json,text/plain" hidden>
 <script>
@@ -632,6 +642,8 @@ function rMore(){
   <button class="b d sm mt" id="iAdd">+ Добавить в бригаду</button>
   <p class="hint mt">Нажмите «Ссылка» и отправьте её установщику. Он открывает ссылку, нажимает «Старт» в боте${meta.bot?` <b>@${esc(meta.bot)}</b>`:''} — и подключён. После этого бот присылает ему закреплённые заказы: что забрать со склада, без сумм.</p>${meta.bot?'':'<p class="hint red mt">Telegram-бот на сервере пока не настроен — ссылки заработают после его настройки.</p>'}
  </div>
+ <div class="card"><h2>Вход в программу</h2><p class="hint" style="margin-bottom:10px">PIN-код${pinCfg&&pinCfg.bio?' и отпечаток пальца':''} при каждом открытии и после минуты в фоне.</p>
+  <div class="row-b"><button class="b sm" id="pinChg">Изменить PIN</button>${bioOk()?`<button class="b sm ${pinCfg&&pinCfg.bio?'d':''}" id="pinBioT">${pinCfg&&pinCfg.bio?'Отпечаток: включён':'Включить вход по отпечатку'}</button>`:'<span class="hint">Отпечаток на этом телефоне недоступен.</span>'}</div></div>
  <div class="card"><h2>Категории товаров</h2><p class="hint" style="margin-bottom:8px">${cats().map(c=>esc(c.n)).join(', ')}</p><button class="b sm" id="mCat">Изменить категории</button></div>
  <div class="card"><h2>Услуга по умолчанию</h2><div class="fld"><label for="mSvc">Монтаж, $ за камеру (для новых заказов)</label><input id="mSvc" type="number" min="0" step="0.01" value="${SET().svc??10}"></div></div>
  </div><div>
@@ -655,6 +667,8 @@ $('v-more').addEventListener('change',e=>{if(e.target.id==='mSvc'){put('set',{..
 $('v-more').addEventListener('click',e=>{const t=e.target;
  if(t.id==='srvNow'){sync(true);return}
  if(t.id==='mCat'){catSheet();return}
+ if(t.id==='pinChg'){pinShow(pinCfg?'verify':'set1',()=>{});return}
+ if(t.id==='pinBioT'){if(!pinCfg){pinShow('set1');return}pinCfg.bio=!pinCfg.bio;ls.set('nc-pin',pinCfg);toast(pinCfg.bio?'Вход по отпечатку включён':'Вход по отпечатку выключен');rMore();return}
  if(t.id==='updBtn'){if(upd.avail)doUpdate();else checkUpdate(true);return}
  if(t.id==='srvSave'){const u=$('srvUrl').value.trim(),k=$('srvKey').value.trim();if(u&&!/^https?:\/\/\S+$/.test(u)){toast('Адрес должен начинаться с https://');return}
   ls.set('nc-srv',{url:u,key:k});if(u!==cfg.url){meta.since=0;meta.pushed=0;ls.set('nc-sync3',meta)}cfg={url:u,key:k};toast('Сохранено');sync(true);return}
@@ -777,6 +791,48 @@ $('lkReq').onclick=async()=>{
 $('lkKeyB').onclick=async()=>{const k=$('lkKey').value.trim();if(!k)return;const st=$('lkSt');st.textContent='Проверяю…';
  try{const r=await fetch(API('/api/app'),{headers:{'X-Key':k}});if(r.status===401){st.textContent='Неверный ключ.';return}$('lkKey').value='';unlock(k)}catch(e){st.textContent='Нет связи с сервером.'}};
 
+/* ---------- PIN и отпечаток ---------- */
+function sha256(str){const K=[],H=[];let n=2,c=0;const ip=x=>{for(let d=2;d*d<=x;d++)if(x%d==0)return 0;return 1};const fr=x=>(x-Math.floor(x))*4294967296|0;
+ while(c<64){if(ip(n)){if(c<8)H[c]=fr(Math.pow(n,1/2));K[c++]=fr(Math.pow(n,1/3))}n++}
+ const b=unescape(encodeURIComponent(str));const w=[];const l=b.length*8;for(let i=0;i<b.length;i++)w[i>>2]|=b.charCodeAt(i)<<(24-(i%4)*8);
+ w[l>>5]|=0x80<<(24-l%32);w[((l+64>>9)<<4)+15]=l;const r=(x,y)=>x>>>y|x<<(32-y);let h=H.slice();
+ for(let j=0;j<w.length;j+=16){const W=[];let[a,b2,c2,d,e,f,g,hh]=h;
+  for(let i=0;i<64;i++){W[i]=i<16?w[j+i]|0:(r(W[i-2],17)^r(W[i-2],19)^W[i-2]>>>10)+W[i-7]+(r(W[i-15],7)^r(W[i-15],18)^W[i-15]>>>3)+W[i-16]|0;
+   const t1=hh+(r(e,6)^r(e,11)^r(e,25))+(e&f^~e&g)+K[i]+W[i]|0,t2=(r(a,2)^r(a,13)^r(a,22))+(a&b2^a&c2^b2&c2)|0;hh=g;g=f;f=e;e=d+t1|0;d=c2;c2=b2;b2=a;a=t1+t2|0}
+  h=[a,b2,c2,d,e,f,g,hh].map((x,i)=>x+h[i]|0)}
+ return h.map(x=>(x>>>0).toString(16).padStart(8,'0')).join('')}
+let pinCfg=ls.get('nc-pin');let pinBuf='',pinMode='',pinFirst='',pinFails=0,pinBlock=0,pausedAt=0,pinDone=null;
+const pinHash=(p,salt)=>{let h=salt+p;for(let i=0;i<2000;i++)h=sha256(h+salt);return h};
+const bioOk=()=>!!(NA&&NA.bioAvailable&&NA.bioAvailable());
+function pinShow(mode,done){pinMode=mode;pinDone=done||null;pinBuf='';pinFirst='';$('pin').hidden=false;
+ $('pinLogo').innerHTML=document.querySelector('.logo').outerHTML.replace('width="34" height="34"','width="64" height="64"');
+ $('pinT').textContent={unlock:'Введите PIN',set1:'Придумайте PIN (4 цифры)',set2:'Повторите PIN',verify:'Введите текущий PIN'}[mode];
+ $('pinM').textContent=mode==='set1'&&!pinCfg?'Без PIN или отпечатка вход в программу будет закрыт.':'';
+ $('pinBio').hidden=!(mode==='unlock'&&pinCfg&&pinCfg.bio&&bioOk());$('pinForgot').hidden=mode!=='unlock';$('pinCancel').hidden=!(mode==='verify'||(mode.startsWith('set')&&pinCfg));
+ pinDots();if(mode==='unlock'&&pinCfg&&pinCfg.bio&&bioOk())setTimeout(()=>NA.bioAuth(),300)}
+function pinDots(){$('pinD').innerHTML=[0,1,2,3].map(i=>`<span style="width:16px;height:16px;border-radius:50%;border:2px solid #fff;background:${i<pinBuf.length?'#fff':'transparent'}"></span>`).join('')}
+function pinHide(){$('pin').hidden=true;pinBuf='';const d=pinDone;pinDone=null;if(d)d()}
+function pinInput(){
+ if(pinBuf.length<4)return;const v=pinBuf;pinBuf='';
+ if(pinMode==='unlock'||pinMode==='verify'){
+  if(pinCfg&&pinHash(v,pinCfg.salt)===pinCfg.hash){pinFails=0;if(pinMode==='verify'){pinShow('set1',pinDone)}else pinHide()}
+  else{pinFails++;if(pinFails>=5){pinBlock=now()+30000;pinFails=0;$('pinM').textContent='Слишком много попыток. Подождите 30 секунд.'}else $('pinM').textContent=`Неверный PIN. Осталось попыток: ${5-pinFails}`;pinDots()}
+  return}
+ if(pinMode==='set1'){pinFirst=v;pinMode='set2';$('pinT').textContent='Повторите PIN';$('pinM').textContent='';pinDots();return}
+ if(pinMode==='set2'){if(v!==pinFirst){pinMode='set1';$('pinT').textContent='Придумайте PIN (4 цифры)';$('pinM').textContent='PIN не совпал, попробуйте ещё раз.';pinDots();return}
+  const salt=Math.random().toString(36).slice(2)+now().toString(36);pinCfg={salt,hash:pinHash(v,salt),bio:pinCfg?pinCfg.bio:bioOk()};ls.set('nc-pin',pinCfg);toast(pinCfg.bio?'PIN сохранён. Вход по отпечатку включён.':'PIN сохранён');pinHide();if(view==='more')rMore()}
+}
+$('pinK').addEventListener('click',e=>{const b=e.target.closest('[data-pk]');if(!b)return;if(now()<pinBlock){$('pinM').textContent='Подождите немного…';return}
+ const k=b.dataset.pk;if(k==='del')pinBuf=pinBuf.slice(0,-1);else if(pinBuf.length<4)pinBuf+=k;pinDots();if(pinBuf.length===4)setTimeout(pinInput,120)});
+$('pinBio').onclick=()=>NA.bioAuth();
+$('pinCancel').onclick=()=>{pinDone=null;$('pin').hidden=true};
+$('pinForgot').onclick=e=>confirmBtn(e.target,'Данные на телефоне удалятся. Сбросить?',()=>{try{localStorage.removeItem('nc-pin')}catch(x){}pinCfg=null;$('pin').hidden=true;
+ if(cfg.url){lockOut(true);$('lkSt').textContent='PIN сброшен, данные удалены с телефона. Запросите доступ у владельца заново.'}else{try{localStorage.removeItem('nc-db')}catch(x){}location.reload()}});
+window.nanoBio=ok=>{if(ok&&pinMode==='unlock'&&!$('pin').hidden){pinFails=0;pinHide()}};
+window.nanoPause=()=>{pausedAt=now()};
+window.nanoResume=()=>{if(pinCfg&&pausedAt&&now()-pausedAt>60000&&$('pin').hidden)pinShow('unlock');pausedAt=0};
+function pinGate(){if(!pinCfg)pinShow('set1');else pinShow('unlock')}
+
 /* ---------- старт ---------- */
 window.nanoBack=()=>{if(!$('qv').hidden){$('qv').hidden=true;return true}if(!$('ov').hidden){closeSheet();return true}
  if(view==='order'){flushOrder();curO=null;show('orders');return true}if(view==='rev'){revDraft=null;show('stock');return true}if(view!=='orders'){show('orders');return true}return false};
@@ -788,7 +844,7 @@ if(NA){$('qSh').hidden=false;$('qDl').hidden=false}
  else{const P=ls.get('nc-prices'),H=ls.get('nc-hist');if(P||H){const R=migrateOld(P||{},H||[]);KINDS.forEach(k=>D[k]=R[k]);toast('Данные старой версии перенесены')}}
  seedCats();saveDB();
 })();
-show('orders');updStatus();
+show('orders');updStatus();pinGate();
 (async()=>{
  let base={};try{const r=await fetch('config.json',{cache:'no-store'});if(r.ok)base=await r.json()}catch(e){}
  const ov=ls.get('nc-srv');
