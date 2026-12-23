@@ -152,9 +152,16 @@ public class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
-        public void openUpdate(String url) {
+        public String device() {
+            String m = android.os.Build.MODEL == null ? "" : android.os.Build.MODEL;
+            String b = android.os.Build.MANUFACTURER == null ? "" : android.os.Build.MANUFACTURER;
+            return (m.toLowerCase().startsWith(b.toLowerCase()) ? m : b + " " + m).trim();
+        }
+
+        @JavascriptInterface
+        public void openUpdate(String url, String key) {
             runOnUiThread(() -> {
-                if (!url.startsWith("https://github.com/dadamirzayev-source/nano-calc/")) return;
+                if (!url.startsWith("https://")) return;
                 if (android.os.Build.VERSION.SDK_INT >= 29) {
                     try {
                         String name = "Nano-calc-" + System.currentTimeMillis() / 1000 + ".apk";
@@ -164,13 +171,13 @@ public class MainActivity extends AppCompatActivity {
                                 .setMimeType("application/vnd.android.package-archive")
                                 .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                                 .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, name);
+                        if (key != null && !key.isEmpty()) r.addRequestHeader("X-Key", key);
                         ((android.app.DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
                         toastJs("Скачиваю… Когда загрузка завершится, нажмите на уведомление «Nano-calc: новая версия»");
                         return;
                     } catch (Exception ignored) { }
                 }
-                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
-                catch (Exception e) { toastJs("Не удалось открыть браузер"); }
+                toastJs("На этой версии Android обновление скачивается через бота: отправьте ему /apk");
             });
         }
 

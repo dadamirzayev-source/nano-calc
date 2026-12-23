@@ -2,7 +2,7 @@
 # Установка / обновление сервера Nano-calc (Ubuntu/Debian).
 # Запуск: bash get.sh КЛЮЧ   (ключ можно не указывать при обновлении)
 set -e
-KEY_ARG="$1"; BOT_ARG="$2"; ADMIN_ARG="$3"
+KEY_ARG="$1"; BOT_ARG="$2"; ADMIN_ARG="$3"; DEPLOY_ARG="$4"
 DIR=/opt/nano-calc
 REPO=https://github.com/dadamirzayev-source/nano-calc.git
 ENVF=/etc/nano-calc.env
@@ -14,7 +14,10 @@ command -v git >/dev/null && command -v python3 >/dev/null || { apt-get update -
 
 echo "=== Загрузка кода ==="
 if [ -d "$DIR/.git" ]; then
-  git -C "$DIR" fetch -q --depth 1 origin main && git -C "$DIR" reset -q --hard origin/main
+  if git -C "$DIR" fetch -q --depth 1 origin main 2>/dev/null; then git -C "$DIR" reset -q --hard origin/main
+  else echo "Репозиторий недоступен (частный) — оставляю текущий код. Обновление кода: bash $DIR/server/update.sh"; fi
+elif [ -f "$DIR/server/server.py" ]; then
+  echo "Код уже установлен."
 else
   rm -rf "$DIR"; git clone -q --depth 1 "$REPO" "$DIR"
 fi
@@ -32,6 +35,7 @@ OLDBOT=$(grep -s '^BOT_TOKEN=' "$ENVF" | cut -d= -f2-)
 OLDADM=$(grep -s '^ADMIN_ID=' "$ENVF" | cut -d= -f2-)
 BOT="${BOT_ARG:-$OLDBOT}"; ADM="${ADMIN_ARG:-$OLDADM}"
 SUMAT=$(grep -s '^SUMMARY_AT=' "$ENVF" | cut -d= -f2-); SUMAT="${SUMAT:-09:00}"
+OLDDEP=$(grep -s '^DEPLOY_KEY=' "$ENVF" | cut -d= -f2-); DEP="${DEPLOY_ARG:-$OLDDEP}"
 if [ -z "$BOT" ] && [ -r /dev/tty ]; then
   echo
   echo "Telegram-бот Nano-calc (для установщиков и ежедневной сводки)."
@@ -52,12 +56,14 @@ BOT_TOKEN=$BOT
 ADMIN_ID=$ADM
 SUMMARY_AT=$SUMAT
 TZ_OFFSET=5
+DEPLOY_KEY=$DEP
+NANO_FILES=/var/lib/nano-calc/files
 CFG
 umask 022
 
 echo "=== Автозапуск ==="
 cp "$DIR/server/nano-calc.service" /etc/systemd/system/nano-calc.service
-chmod +x "$DIR/server/backup.sh"
+chmod +x "$DIR/server/backup.sh" "$DIR/server/update.sh" 2>/dev/null || true
 ( crontab -l 2>/dev/null | grep -v nano-calc/server/backup.sh; echo "30 3 * * * $DIR/server/backup.sh" ) | crontab -
 systemctl daemon-reload
 systemctl enable nano-calc >/dev/null 2>&1

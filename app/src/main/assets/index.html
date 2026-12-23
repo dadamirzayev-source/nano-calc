@@ -135,6 +135,18 @@ details summary{cursor:pointer;color:var(--pri);font-weight:600;min-height:40px;
 <div class="qv" id="qv" hidden role="dialog" aria-modal="true" aria-label="Прайс-лист">
  <div class="qsheet"><div class="qbar"><button class="b p" id="qSh" hidden>Отправить</button><button class="b" id="qCopy">Копировать текст</button><button class="b" id="qDl" hidden>Скачать файл</button><button class="b" id="qClose" style="margin-left:auto">Закрыть</button></div><div id="qdoc"></div></div>
 </div>
+<div id="lock" hidden style="position:fixed;inset:0;z-index:30;background:var(--deep);color:#fff;overflow:auto;padding:max(48px,env(safe-area-inset-top)) 22px 30px">
+ <div style="max-width:420px;margin:0 auto;text-align:center">
+  <div id="lockLogo" style="display:inline-block;margin-bottom:16px"></div>
+  <h1 style="font-size:30px;margin-bottom:8px">Вход в Nano-calc</h1>
+  <p style="color:#c9d3e0;margin:0 0 22px">Доступ к программе даёт только владелец. Нажмите кнопку — владельцу придёт запрос в Telegram.</p>
+  <button class="b p" id="lkReq" style="width:100%;font-size:17px;min-height:52px">Запросить доступ</button>
+  <div id="lkSt" style="margin-top:18px;color:#c9d3e0"></div>
+  <details style="margin-top:30px;text-align:left"><summary style="color:#9cc2ff">Войти по ключу</summary>
+   <input id="lkKey" placeholder="Ключ доступа" autocomplete="off" style="margin:8px 0;background:#ffffff14;border-color:#ffffff30;color:#fff">
+   <button class="b" id="lkKeyB" style="width:100%">Войти</button></details>
+ </div>
+</div>
 <div class="toast" id="toast" hidden></div>
 <input type="file" id="imF" accept=".json,application/json,text/plain" hidden>
 <script>
@@ -269,7 +281,7 @@ async function sync(manual){
   const ac=new AbortController();const to=setTimeout(()=>ac.abort(),20000);
   const r=await fetch(cfg.url.replace(/\/+$/,'')+'/api/sync',{method:'POST',headers:{'Content-Type':'application/json','X-Key':cfg.key},body:JSON.stringify({v:3,since:meta.since,changes}),signal:ac.signal});
   clearTimeout(to);
-  if(r.status===401)throw new Error('неверный ключ');if(!r.ok)throw new Error('ошибка сервера '+r.status);
+  if(r.status===401){let er='';try{er=(await r.json()).error}catch(x){}lockOut(er==='revoked');throw new Error(er==='revoked'?'доступ отключён':'нет доступа')}if(!r.ok)throw new Error('ошибка сервера '+r.status);
   const d=await r.json();
   for(const x of (Array.isArray(d.docs)?d.docs:[])){
    if(!x||!KINDS.includes(x.kind)||typeof x.id!=='string'||!x.data||typeof x.data!=='object')continue;
@@ -715,28 +727,55 @@ function migrateOld(P,hist){
 }
 
 /* ---------- обновление приложения ---------- */
-const REL='https://api.github.com/repos/dadamirzayev-source/nano-calc/releases/latest';
 let upd=Object.assign({avail:false,code:0,name:'',url:'',checked:0,err:''},ls.get('nc-upd')||{});
-function updAvail(){const v=myVer();return !!(v&&upd.url&&upd.code>v.code)}
+function updAvail(){const v=myVer();return !!(v&&upd.code>v.code)}
 function myVer(){if(!NA||!NA.version)return null;const[c,n]=String(NA.version()).split('|');return{code:+c||0,name:n||''}}
 function updText(){const v=myVer();if(!v)return'Обновление работает в приложении на телефоне.';upd.avail=updAvail();
  return `Установлена версия ${v.name||v.code}.`+(upd.avail?` Доступна новая версия ${upd.name}.`:upd.err?` Не удалось проверить (${upd.err}).`:upd.checked?` Это последняя версия (проверено ${tStr(upd.checked)}).`:'')}
 async function checkUpdate(manual){
  const v=myVer();if(!v){if(manual)toast('Обновление работает в приложении на телефоне');return}
- try{const r=await fetch(REL,{headers:{Accept:'application/vnd.github+json'},cache:'no-store'});if(!r.ok)throw new Error('GitHub '+r.status);
-  const d=await r.json();const m=String(d.tag_name||'').match(/(\d+)$/);const code=m?100+(+m[1]):0;
-  const a=(d.assets||[]).find(x=>/\.apk$/i.test(x.name||''));
-  upd={code:a?code:0,avail:!!(a&&code>v.code),name:String(d.tag_name||'').replace(/^v/,''),url:a?String(a.browser_download_url||''):'',checked:now(),err:''};
+ try{if(!cfg.url||!cfg.key)throw new Error('нет связи с сервером');
+  const r=await fetch(cfg.url.replace(/\/+$/,'')+'/api/app',{headers:{'X-Key':cfg.key},cache:'no-store'});if(!r.ok)throw new Error('сервер '+r.status);
+  const d=await r.json();const code=+d.code||0;
+  upd={code,avail:code>v.code,name:String(d.name||'').slice(0,20),url:'',checked:now(),err:''};
  }catch(e){upd.err=e.name==='TypeError'?'нет интернета':String(e.message||'ошибка').slice(0,40);if(manual)toast('Не удалось проверить обновления')}
  ls.set('nc-upd',upd);updBanner();if(view==='more')rMore();
  if(manual&&!upd.err)toast(upd.avail?`Доступна версия ${upd.name}`:'У вас последняя версия');
 }
-function doUpdate(){if(!upd.url.startsWith('https://github.com/dadamirzayev-source/nano-calc/')){checkUpdate(true);return}
- sheet('Обновление до '+upd.name,`<ol style="padding-left:20px;margin:0;line-height:1.6"><li>Нажмите «Скачать» — начнётся загрузка (2,6 МБ).</li><li>Когда загрузка завершится, нажмите на уведомление <b>«Nano-calc: новая версия»</b> (или откройте файл в «Загрузках»).</li><li>Нажмите «Обновить». Все данные сохранятся.</li><li>Если Android спросит разрешение на установку — разрешите для «Загрузок»/«Файлов».</li></ol>`,()=>{NA.openUpdate(upd.url)},'Скачать')}
+function doUpdate(){if(!cfg.url||!cfg.key){checkUpdate(true);return}
+ sheet('Обновление до '+upd.name,`<ol style="padding-left:20px;margin:0;line-height:1.6"><li>Нажмите «Скачать» — начнётся загрузка (2,6 МБ).</li><li>Когда загрузка завершится, нажмите на уведомление <b>«Nano-calc: новая версия»</b> (или откройте файл в «Загрузках»).</li><li>Нажмите «Обновить». Все данные сохранятся.</li><li>Если Android спросит разрешение на установку — разрешите для «Загрузок»/«Файлов».</li></ol>`,()=>{NA.openUpdate(cfg.url.replace(/\/+$/,'')+'/api/app.apk',cfg.key)},'Скачать')}
 function updBanner(){let b=$('updBan');upd.avail=updAvail();const show=upd.avail;
  if(!show){if(b)b.remove();return}
  if(!b){b=document.createElement('button');b.id='updBan';b.className='it';b.style.cssText='margin:0 0 12px;border-color:var(--pri)';b.onclick=doUpdate;document.querySelector('main').prepend(b)}
  b.innerHTML=`<div><h3>Доступна новая версия ${esc(upd.name)}</h3><div class="m">Нажмите, чтобы скачать. Данные сохранятся.</div></div><span class="badge calc">Обновить</span>`}
+
+/* ---------- вход: доступ по разрешению владельца ---------- */
+let pairT=null;
+const API=p=>cfg.url.replace(/\/+$/,'')+p;
+function showLock(msg){$('lock').hidden=false;$('lockLogo').innerHTML=document.querySelector('.logo').outerHTML.replace('width="34" height="34"','width="84" height="84"');$('lkSt').textContent=msg||''}
+function lockOut(wipe){
+ if(wipe){try{localStorage.removeItem('nc-db');localStorage.removeItem('nc-sync3');localStorage.removeItem('nc-upd')}catch(e){}KINDS.forEach(k=>D[k]={});meta={since:0,pushed:0,day:'',last:0,bot:''};render()}
+ ls.set('nc-srv',{url:cfg.url,key:''});cfg.key='';
+ showLock(wipe?'Владелец отключил доступ для этого телефона. Данные удалены с телефона.':'Нет доступа. Запросите доступ у владельца.');
+}
+function unlock(token){cfg.key=token;ls.set('nc-srv',{url:cfg.url,key:token});meta.since=0;meta.pushed=0;ls.set('nc-sync3',meta);$('lock').hidden=true;$('lkSt').textContent='';toast('Доступ получен');sync(true).then(()=>render())}
+$('lkReq').onclick=async()=>{
+ if(!cfg.url){$('lkSt').textContent='Адрес сервера не задан.';return}
+ const st=$('lkSt');st.textContent='Отправляю запрос…';clearInterval(pairT);
+ try{const r=await fetch(API('/api/pair/start'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:(NA&&NA.device?NA.device():'')||'Телефон'})});
+  const d=await r.json();
+  if(d.error==='bot'){st.textContent='Telegram-бот на сервере ещё не настроен. Войдите по ключу ниже.';return}
+  if(d.error==='busy'){st.textContent='Слишком много запросов. Попробуйте через 10 минут.';return}
+  if(!d.code)throw 0;
+  st.innerHTML=`Код запроса: <b style="font-size:24px;letter-spacing:2px;color:#fff">${esc(d.code)}</b><br>Ждём подтверждения владельца в Telegram…`;
+  let n=0;pairT=setInterval(async()=>{n++;if(n>200){clearInterval(pairT);st.textContent='Время ожидания вышло. Нажмите ещё раз.';return}
+   try{const q=await fetch(API('/api/pair/status'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:d.code})});const s2=await q.json();
+    if(s2.status==='ok'&&s2.token){clearInterval(pairT);unlock(s2.token)}
+    else if(s2.status==='denied'){clearInterval(pairT);st.textContent='Владелец отклонил запрос.'}
+    else if(s2.status==='expired'){clearInterval(pairT);st.textContent='Запрос устарел. Нажмите ещё раз.'}}catch(e){}},3000);
+ }catch(e){st.textContent='Нет связи с сервером. Проверьте интернет и попробуйте снова.'}};
+$('lkKeyB').onclick=async()=>{const k=$('lkKey').value.trim();if(!k)return;const st=$('lkSt');st.textContent='Проверяю…';
+ try{const r=await fetch(API('/api/app'),{headers:{'X-Key':k}});if(r.status===401){st.textContent='Неверный ключ.';return}$('lkKey').value='';unlock(k)}catch(e){st.textContent='Нет связи с сервером.'}};
 
 /* ---------- старт ---------- */
 window.nanoBack=()=>{if(!$('qv').hidden){$('qv').hidden=true;return true}if(!$('ov').hidden){closeSheet();return true}
@@ -755,6 +794,7 @@ show('orders');updStatus();
  const ov=ls.get('nc-srv');
  cfg={url:String((ov&&ov.url)||base.url||''),key:String((ov&&ov.key)||base.key||'')};
  updStatus();if(view==='more')rMore();
+ if(cfg.url&&!cfg.key){showLock('');return}
  if(cfg.url&&cfg.key&&(meta.day!==today()||pending()||!all('item').length))sync(false);
  updBanner();if(myVer()&&(!upd.code||now()-(upd.checked||0)>36e5))checkUpdate(false);
 })();

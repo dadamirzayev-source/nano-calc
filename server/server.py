@@ -2,7 +2,7 @@
 """Сервер Nano-calc: хранит данные (склад, заказы, касса, баланс), синхронизирует телефоны,
 Telegram-бот для установщиков и ежедневная сводка владельцу.
 Только стандартная библиотека Python + SQLite. Слушает 127.0.0.1, наружу — через Caddy (HTTPS)."""
-import hmac, html, json, os, queue, re, sqlite3, threading, time, urllib.request, urllib.error
+import hashlib, hmac, html, json, os, queue, re, sqlite3, threading, time, urllib.request, urllib.error, uuid
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -15,6 +15,11 @@ ADMINS = {int(x) for x in re.findall(r"-?\d+", os.environ.get("ADMIN_ID", ""))}
 SUMMARY_AT = os.environ.get("SUMMARY_AT", "09:00")
 TZ = timezone(timedelta(hours=float(os.environ.get("TZ_OFFSET", "5"))))
 TG_API = os.environ.get("TG_API", "https://api.telegram.org")
+DEPLOY_KEY = os.environ.get("DEPLOY_KEY", "")
+FILES = os.environ.get("NANO_FILES", os.path.join(os.path.dirname(DB) or ".", "files"))
+APK = os.path.join(FILES, "Nano-calc.apk")
+APK_META = os.path.join(FILES, "app.json")
+BUNDLE = os.path.join(FILES, "server-bundle.tar.gz")
 
 KINDS = {"cat", "item", "move", "rev", "order", "inst", "entry", "cash", "set"}
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,60}$")
@@ -54,6 +59,8 @@ def init():
         CREATE TABLE IF NOT EXISTS state(chat INTEGER PRIMARY KEY, order_id TEXT);
         CREATE TABLE IF NOT EXISTS snaps(day TEXT PRIMARY KEY, total REAL, data TEXT);
         CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
+        CREATE TABLE IF NOT EXISTS devices(th TEXT PRIMARY KEY, name TEXT, created INTEGER, last INTEGER, revoked INTEGER DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS pairs(code TEXT PRIMARY KEY, name TEXT, created INTEGER, status TEXT, token TEXT);
         """)
         r = c.execute("SELECT max(srv) m FROM docs").fetchone()
         _last[0] = max(_last[0], r["m"] or 0)
@@ -331,6 +338,96 @@ def summary_text(save=False):
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- доступ устройств
+def th(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def auth(key):
+    """'ok' — мастер-ключ или разрешённое устройство; 'revoked' — устройство отключено; None — нет доступа."""
+    if not key:
+        return None
+    if KEY and hmac.compare_digest(key, KEY):
+        return "ok"
+    with conn() as c:
+        r = c.execute("SELECT revoked FROM devices WHERE th=?", (th(key),)).fetchone()
+        if not r:
+            return None
+        if r["revoked"]:
+            return "revoked"
+        c.execute("UPDATE devices SET last=? WHERE th=?", (int(time.time() * 1000), th(key)))
+    return "ok"
+
+
+PAIR_TTL = 10 * 60 * 1000
+
+
+def pair_start(name):
+    name = re.sub(r"[\x00-\x1f<>]", "", str(name or "Телефон"))[:60] or "Телефон"
+    now = int(time.time() * 1000)
+    if not BOT_TOKEN or not ADMINS:
+        return {"error": "bot"}
+    with LOCK, conn() as c:
+        c.execute("DELETE FROM pairs WHERE created<?", (now - PAIR_TTL,))
+        if c.execute("SELECT count(*) n FROM pairs WHERE status='wait'").fetchone()["n"] >= 5:
+            return {"error": "busy"}
+        code = "".join(__import__("secrets").choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8))
+        c.execute("INSERT INTO pairs VALUES(?,?,?,?,?)", (code, name, now, "wait", None))
+    kb = {"inline_keyboard": [[{"text": "✅ Разрешить", "callback_data": f"pa:{code}"},
+                               {"text": "❌ Отклонить", "callback_data": f"pd:{code}"}]]}
+    for a in ADMINS:
+        send(a, f"📱 Новое устройство просит доступ к Nano-calc:\n<b>{html.escape(name)}</b>\nКод: <code>{code}</code>\n\n"
+                f"Разрешайте, только если это ваш телефон или телефон вашего сотрудника и код совпадает с кодом на экране.",
+             reply_markup=kb)
+    return {"code": code}
+
+
+def pair_status(code):
+    now = int(time.time() * 1000)
+    with LOCK, conn() as c:
+        r = c.execute("SELECT * FROM pairs WHERE code=?", (str(code)[:16],)).fetchone()
+        if not r or r["created"] < now - PAIR_TTL:
+            return {"status": "expired"}
+        if r["status"] == "ok" and r["token"]:
+            c.execute("UPDATE pairs SET token=NULL, status='done' WHERE code=?", (r["code"],))
+            return {"status": "ok", "token": r["token"]}
+        return {"status": {"wait": "wait", "deny": "denied"}.get(r["status"], "expired")}
+
+
+def pair_decide(code, ok, chat):
+    now = int(time.time() * 1000)
+    with LOCK, conn() as c:
+        r = c.execute("SELECT * FROM pairs WHERE code=?", (code,)).fetchone()
+        if not r or r["status"] != "wait" or r["created"] < now - PAIR_TTL:
+            return send(chat, "Запрос уже обработан или устарел.")
+        if ok:
+            token = __import__("secrets").token_urlsafe(32)
+            c.execute("INSERT INTO devices VALUES(?,?,?,?,0)", (th(token), r["name"], now, now))
+            c.execute("UPDATE pairs SET status='ok', token=? WHERE code=?", (token, code))
+        else:
+            c.execute("UPDATE pairs SET status='deny' WHERE code=?", (code,))
+    send(chat, f"{'✅ Доступ разрешён' if ok else '❌ Доступ отклонён'}: {html.escape(r['name'])}")
+
+
+def devices_msg(chat):
+    with conn() as c:
+        L = c.execute("SELECT th,name,created,last FROM devices WHERE revoked=0 ORDER BY created").fetchall()
+    if not L:
+        return send(chat, "Подключённых устройств нет (кроме входа по мастер-ключу).")
+    for r in L:
+        last = datetime.fromtimestamp(r["last"] / 1000, TZ).strftime("%d.%m %H:%M")
+        send(chat, f"📱 <b>{html.escape(r['name'] or '')}</b>\nПоследняя связь: {last}",
+             reply_markup={"inline_keyboard": [[{"text": "🚫 Отключить", "callback_data": f"dr:{r['th'][:24]}"}]]})
+
+
+def device_revoke(prefix, chat):
+    with LOCK, conn() as c:
+        r = c.execute("SELECT th,name FROM devices WHERE th LIKE ? AND revoked=0", (prefix + "%",)).fetchone()
+        if r:
+            c.execute("UPDATE devices SET revoked=1 WHERE th=?", (r["th"],))
+    send(chat, f"🚫 Устройство отключено: {html.escape(r['name'])}. Данные на нём сотрутся при следующей связи." if r else "Устройство не найдено.")
+
+
 # ---------------------------------------------------------------- Telegram
 def tg(method, **params):
     if not BOT_TOKEN:
@@ -344,6 +441,38 @@ def tg(method, **params):
     except (urllib.error.URLError, OSError, ValueError) as ex:
         log("tg error", method, ex)
         return None
+
+
+def app_meta():
+    try:
+        with open(APK_META) as fh:
+            m = json.load(fh)
+        m["size"] = os.path.getsize(APK)
+        return m
+    except (OSError, ValueError):
+        return None
+
+
+def send_apk(chat):
+    m = app_meta()
+    if not m or not BOT_TOKEN:
+        return send(chat, "Файл программы на сервере пока не загружен.")
+    with open(APK, "rb") as fh:
+        data = fh.read()
+    b = uuid.uuid4().hex
+    parts = []
+    for k, v in (("chat_id", str(chat)), ("caption", f"Nano-calc {m.get('name', '')}. Откройте файл на телефоне и нажмите «Установить» / «Обновить».")):
+        parts.append(f"--{b}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode())
+    parts.append(f"--{b}\r\nContent-Disposition: form-data; name=\"document\"; filename=\"Nano-calc-{m.get('name', '')}.apk\"\r\n"
+                 f"Content-Type: application/vnd.android.package-archive\r\n\r\n".encode() + data + b"\r\n")
+    parts.append(f"--{b}--\r\n".encode())
+    req = urllib.request.Request(f"{TG_API}/bot{BOT_TOKEN}/sendDocument", data=b"".join(parts),
+                                 headers={"Content-Type": f"multipart/form-data; boundary={b}"})
+    try:
+        urllib.request.urlopen(req, timeout=120).read()
+    except (urllib.error.URLError, OSError) as ex:
+        log("sendDocument error", ex)
+        send(chat, "Не удалось отправить файл.")
 
 
 def send(chat, text, **kw):
@@ -463,6 +592,10 @@ def handle(u):
         chat = q["message"]["chat"]["id"]
         data = q.get("data") or ""
         tg("answerCallbackQuery", callback_query_id=q["id"])
+        if q.get("from", {}).get("id") in ADMINS and data[:3] in ("pa:", "pd:", "dr:"):
+            if data[:3] == "dr:":
+                return device_revoke(data[3:], chat)
+            return pair_decide(data[3:], data[:3] == "pa:", chat)
         if data.startswith("done:"):
             oid = data[5:]
             with LOCK, conn() as c:
@@ -486,6 +619,10 @@ def handle(u):
     if uid in ADMINS:
         if text.startswith("/svodka") or text.startswith("/summary"):
             send(chat, summary_text())
+        elif text.startswith("/apk"):
+            send_apk(chat)
+        elif text.startswith("/devices"):
+            devices_msg(chat)
         else:
             send(chat, "Здравствуйте! Это бот Nano-calc.\nКаждый день в " + SUMMARY_AT +
                  " я присылаю сводку: баланс, должники и предупреждения.\nКоманда /svodka — сводка сейчас.\n"
@@ -583,7 +720,9 @@ def bot_loop():
     BOT_NAME[0] = me.get("username") or ""
     log("bot @" + BOT_NAME[0])
     tg("setMyCommands", commands=[{"command": "zakazy", "description": "Мои активные заказы"},
-                                  {"command": "svodka", "description": "Сводка (для владельца)"}])
+                                  {"command": "svodka", "description": "Сводка (для владельца)"},
+                                  {"command": "apk", "description": "Файл программы (для владельца)"},
+                                  {"command": "devices", "description": "Телефоны с доступом (для владельца)"}])
     with conn() as c:
         off = int(kv_get(c, "tg_offset", "0"))
     while True:
@@ -646,16 +785,77 @@ class H(BaseHTTPRequestHandler):
         self._cors()
         self.end_headers()
 
+    def _key_ok(self):
+        return auth(self.headers.get("X-Key", "")) == "ok"
+
     def do_GET(self):
-        if self.path.split("?")[0] in ("/api/ping", "/"):
-            return self._send(200, {"ok": True, "app": "nano-calc", "v": 2})
+        path = self.path.split("?")[0]
+        if path in ("/api/ping", "/"):
+            return self._send(200, {"ok": True, "app": "nano-calc", "v": 3})
+        if path == "/api/app":
+            if not self._key_ok():
+                return self._send(401, {"error": "bad key"})
+            return self._send(200, app_meta() or {})
+        if path == "/api/app.apk":
+            if not self._key_ok():
+                return self._send(401, {"error": "bad key"})
+            m = app_meta()
+            if not m:
+                return self._send(404, {"error": "no apk"})
+            self.send_response(200)
+            self.send_header("Content-Type", "application/vnd.android.package-archive")
+            self.send_header("Content-Length", str(m["size"]))
+            self.send_header("Content-Disposition", f'attachment; filename="Nano-calc-{m.get("name", "")}.apk"')
+            self.end_headers()
+            with open(APK, "rb") as fh:
+                while True:
+                    chunk = fh.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            return
+        self._send(404, {"error": "not found"})
+
+    def do_PUT(self):
+        """Загрузка файлов новой версии из GitHub Actions (ключ DEPLOY_KEY).
+        Сохраняются как файлы; код сервера сам не запускается — его ставит владелец командой update.sh."""
+        path = self.path.split("?")[0]
+        if not DEPLOY_KEY or not hmac.compare_digest(self.headers.get("X-Deploy", ""), DEPLOY_KEY):
+            return self._send(401, {"error": "bad deploy key"})
+        size = int(self.headers.get("Content-Length") or 0)
+        if size <= 0 or size > 80_000_000:
+            return self._send(413, {"error": "bad size"})
+        body = self.rfile.read(size)
+        os.makedirs(FILES, exist_ok=True)
+        if path == "/api/deploy/apk":
+            try:
+                code = int(self.headers.get("X-App-Code", "0"))
+            except ValueError:
+                code = 0
+            name = re.sub(r"[^0-9A-Za-z._-]", "", self.headers.get("X-App-Name", ""))[:20]
+            if not body.startswith(b"PK") or code <= 0:
+                return self._send(400, {"error": "not an apk"})
+            with open(APK + ".tmp", "wb") as fh:
+                fh.write(body)
+            os.replace(APK + ".tmp", APK)
+            with open(APK_META, "w") as fh:
+                json.dump({"code": code, "name": name, "ts": int(time.time() * 1000)}, fh)
+            log("apk uploaded", name)
+            return self._send(200, {"ok": True})
+        if path == "/api/deploy/bundle":
+            if not body.startswith(b"\x1f\x8b"):
+                return self._send(400, {"error": "not gzip"})
+            with open(BUNDLE + ".tmp", "wb") as fh:
+                fh.write(body)
+            os.replace(BUNDLE + ".tmp", BUNDLE)
+            log("server bundle uploaded (install with update.sh)")
+            return self._send(200, {"ok": True})
         self._send(404, {"error": "not found"})
 
     def do_POST(self):
-        if self.path.split("?")[0] != "/api/sync":
+        path = self.path.split("?")[0]
+        if path not in ("/api/sync", "/api/pair/start", "/api/pair/status"):
             return self._send(404, {"error": "not found"})
-        if not KEY or not hmac.compare_digest(self.headers.get("X-Key", ""), KEY):
-            return self._send(401, {"error": "bad key"})
         try:
             size = int(self.headers.get("Content-Length") or 0)
             if size > 20_000_000:
@@ -663,6 +863,13 @@ class H(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(size) or b"{}")
             if not isinstance(body, dict):
                 raise ValueError
+            if path == "/api/pair/start":
+                return self._send(200, pair_start(body.get("name")))
+            if path == "/api/pair/status":
+                return self._send(200, pair_status(body.get("code") or ""))
+            a = auth(self.headers.get("X-Key", ""))
+            if a != "ok":
+                return self._send(401, {"error": a or "bad key"})
             return self._send(200, sync(body))
         except (ValueError, json.JSONDecodeError):
             return self._send(400, {"error": "bad request"})

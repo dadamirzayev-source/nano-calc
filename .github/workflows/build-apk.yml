@@ -38,6 +38,19 @@ jobs:
       - name: Rename APK
         run: cp app/build/outputs/apk/release/app-release.apk Nano-calc.apk
 
+      - name: Upload to own server
+        run: |
+          if [ -f .github/deploy.key ]; then
+            DK=$(tr -d '\r\n' < .github/deploy.key)
+            URL=$(python3 -c "import json;print(json.load(open('app/src/main/assets/config.json'))['url'])")
+            CODE=$((100 + ${{ github.run_number }}))
+            curl -fsS -X PUT --data-binary @Nano-calc.apk -H "X-Deploy: $DK" -H "X-App-Code: $CODE" -H "X-App-Name: 1.1.${{ github.run_number }}" "$URL/api/deploy/apk" || echo "::warning::APK не загружен на сервер"
+            tar -czf server-bundle.tar.gz -C server server.py get.sh update.sh backup.sh nano-calc.service
+            curl -fsS -X PUT --data-binary @server-bundle.tar.gz -H "X-Deploy: $DK" "$URL/api/deploy/bundle" || echo "::warning::Код сервера не загружен"
+          else
+            echo "::warning::.github/deploy.key нет — загрузка на сервер пропущена"
+          fi
+
       - uses: actions/upload-artifact@v4
         with:
           name: Nano-calc-apk
