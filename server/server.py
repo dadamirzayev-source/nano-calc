@@ -25,6 +25,8 @@ HB_LABEL = os.environ.get("HISSOBOT_LABEL", "Olim ako")
 APK_META = os.path.join(FILES, "app.json")
 BUNDLE = os.path.join(FILES, "server-bundle.tar.gz")
 GH_REPO = os.environ.get("GITHUB_REPO", "dadamirzayev-source/nano-calc")
+RECEIPTS = os.path.join(FILES, "receipts")
+RC_RE = re.compile(r"^r[A-Za-z0-9_-]{6,60}$")
 
 KINDS = {"cat", "item", "move", "rev", "order", "inst", "entry", "cash", "set"}
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,60}$")
@@ -931,7 +933,7 @@ class H(BaseHTTPRequestHandler):
 
     def _cors(self):
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Key")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Key, X-Receipt")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Max-Age", "86400")
 
@@ -947,6 +949,23 @@ class H(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path in ("/api/ping", "/"):
             return self._send(200, {"ok": True, "app": "nano-calc", "v": 3})
+        if path.startswith("/api/receipt/"):
+            if not self._key_ok():
+                return self._send(401, {"error": "bad key"})
+            rid = path.rsplit("/", 1)[-1]
+            fp = os.path.join(RECEIPTS, rid + ".jpg")
+            if not RC_RE.match(rid) or not os.path.exists(fp):
+                return self._send(404, {"error": "no receipt"})
+            with open(fp, "rb") as fh:
+                data = fh.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "private, max-age=31536000")
+            self._cors()
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path == "/api/app":
             if not self._key_ok():
                 return self._send(401, {"error": "bad key"})
@@ -1009,6 +1028,22 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0]
+        if path == "/api/receipt":
+            if not self._key_ok():
+                return self._send(401, {"error": "bad key"})
+            rid = self.headers.get("X-Receipt", "")
+            size = int(self.headers.get("Content-Length") or 0)
+            if not RC_RE.match(rid) or size <= 0 or size > 600_000:
+                return self._send(400, {"error": "bad receipt"})
+            data = self.rfile.read(size)
+            if not data.startswith(b"\xff\xd8"):
+                return self._send(400, {"error": "not jpeg"})
+            os.makedirs(RECEIPTS, exist_ok=True)
+            fp = os.path.join(RECEIPTS, rid + ".jpg")
+            with open(fp + ".tmp", "wb") as fh:
+                fh.write(data)
+            os.replace(fp + ".tmp", fp)
+            return self._send(200, {"ok": True})
         if path not in ("/api/sync", "/api/pair/start", "/api/pair/status"):
             return self._send(404, {"error": "not found"})
         try:

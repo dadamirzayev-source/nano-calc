@@ -159,6 +159,7 @@ details summary{cursor:pointer;color:var(--pri);font-weight:600;min-height:40px;
 </div>
 <div class="toast" id="toast" hidden></div>
 <input type="file" id="imF" accept=".json,application/json,text/plain" hidden>
+<input type="file" id="rcF" accept="image/*" hidden>
 <script>
 {
 const $=id=>document.getElementById(id);
@@ -225,11 +226,11 @@ function oLabel(o){const c=oCalc(o);if(o.status==='done'&&c.debt<=0)return['done
 function cashCalc(){
  const ev=[];
  all('order').forEach(o=>{const t=o.obj||o.cli||'заказ';
-  (o.pays||[]).forEach(p=>ev.push({ts:+p.ts||o.ts,s:+p.s||0,n:'Оплата: '+t}));
+  (o.pays||[]).forEach(p=>ev.push({ts:+p.ts||o.ts,s:+p.s||0,n:'Оплата: '+t,rc:p.rc}));
   if(o.status==='done'&&+o.instPay>0)ev.push({ts:+o.doneAt||o.upd,s:-o.instPay,n:'Установщику: '+t});
-  if(o.status==='work'||o.status==='done')(o.exp||[]).forEach(e=>ev.push({ts:+e.ts||o.ts,s:-(+e.s||0),n:(e.n||'Расход')+': '+t}))});
+  if(o.status==='work'||o.status==='done')(o.exp||[]).forEach(e=>ev.push({ts:+e.ts||o.ts,s:-(+e.s||0),n:(e.n||'Расход')+': '+t,rc:e.rc}))});
  all('move').forEach(v=>{if(v.pay==='cash'){const i=D.item[v.item];ev.push({ts:v.ts,s:-(+v.q||0)*(+v.buy||0),n:'Закупка: '+(i?i.n:'товар')})}});
- all('cash').forEach(c=>ev.push({ts:c.ts,s:c.kind==='in'?+c.s:c.kind==='out'?-c.s:0,chk:c.kind==='check'?+c.s:null,n:c.n||(c.kind==='check'?'Пересчёт кассы':c.kind==='in'?'Приход':'Расход'),id:c.id,kind:c.kind}));
+ all('cash').forEach(c=>ev.push({ts:c.ts,s:c.kind==='in'?+c.s:c.kind==='out'?-c.s:0,chk:c.kind==='check'?+c.s:null,n:c.n||(c.kind==='check'?'Пересчёт кассы':c.kind==='in'?'Приход':'Расход'),id:c.id,kind:c.kind,rc:c.rc}));
  ev.sort((a,b)=>a.ts-b.ts);let run=0,last=null;
  for(const e of ev){if(e.chk!=null){e.first=!last;e.diff=e.first?0:r2(e.chk-run);run=e.chk;last=e}else run+=e.s;e.run=r2(run)}
  return{cash:r2(run),ev,last};
@@ -300,6 +301,7 @@ async function sync(manual){
    if(loc&&(loc.upd||0)>up&&loc.upd>t0)continue;
    D[x.kind][x.id]={...x.data,id:x.id,upd:up,...(x.del?{del:1}:{})};got++;
   }
+  setTimeout(flushReceipts,200);
   meta.since=+d.now||meta.since;meta.pushed=t0;meta.day=today();meta.last=now();if(typeof d.bot==='string')meta.bot=d.bot;if(Array.isArray(d.ext))meta.ext=d.ext.filter(x=>x&&typeof x==='object').map(x=>({label:str(x.label,60)||'—',total:x.total==null?null:+x.total,usd:+x.usd||0,uzs:+x.uzs||0,ts:+x.ts||0,err:str(x.err,120)}));ls.set('nc-sync3',meta);
   saveDB();if(got)refreshBg(true);else if(view==='more'&&!busy())rMore();
   if(manual)toast(`Синхронизировано: отправлено ${changes.length}, получено ${got}`);
@@ -309,6 +311,35 @@ async function sync(manual){
 let syncT;function scheduleSync(){if(!cfg.url||!cfg.key)return;clearTimeout(syncT);syncT=setTimeout(()=>sync(false),3000)}
 window.addEventListener('online',()=>{if(pending()||meta.day!==today())sync(false)});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&cfg.url&&meta.day!==today())sync(false)});
+
+/* ---------- чеки оплат (сжатое фото на сервере) ---------- */
+let upQ=ls.get('nc-up')||{};
+function pickReceipt(){return new Promise(res=>{const i=$('rcF');i.onchange=async()=>{const f=i.files[0];i.value='';if(!f)return res(null);try{res(await shrink(f))}catch(e){toast('Не удалось открыть фото');res(null)}};i.click()})}
+async function shrink(file){const url=URL.createObjectURL(file);
+ const img=await new Promise((ok,no)=>{const im=new Image();im.onload=()=>ok(im);im.onerror=no;im.src=url});
+ let max=1280,q=0.6,out='';
+ for(let k=0;k<7;k++){const sc=Math.min(1,max/Math.max(img.naturalWidth,img.naturalHeight));const c=document.createElement('canvas');c.width=Math.max(1,Math.round(img.naturalWidth*sc));c.height=Math.max(1,Math.round(img.naturalHeight*sc));
+  const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(img,0,0,c.width,c.height);out=c.toDataURL('image/jpeg',q);
+  if(out.length<270000)break;max=Math.round(max*0.8);q=Math.max(0.4,q-0.05)}
+ URL.revokeObjectURL(url);return out}
+function queueReceipt(data){if(!data)return undefined;const id=newId('r');upQ[id]=data;ls.set('nc-up',upQ);setTimeout(flushReceipts,100);return id}
+let flushing=false;
+async function flushReceipts(){if(flushing||!cfg.url||!cfg.key||!Object.keys(upQ).length)return;flushing=true;
+ try{for(const id of Object.keys(upQ)){const b=await (await fetch(upQ[id])).blob();
+  const r=await fetch(cfg.url.replace(/\/+$/,'')+'/api/receipt',{method:'POST',headers:{'X-Key':cfg.key,'X-Receipt':id,'Content-Type':'image/jpeg'},body:b});
+  if(r.ok){delete upQ[id];ls.set('nc-up',upQ)}else break}}catch(e){}
+ flushing=false}
+async function showReceipt(id){
+ sheet('Чек','<div id="rcV" style="text-align:center;color:var(--mut);padding:20px 0">Загрузка…</div>',null);let src=upQ[id];
+ if(!src){try{const r=await fetch(cfg.url.replace(/\/+$/,'')+'/api/receipt/'+encodeURIComponent(id),{headers:{'X-Key':cfg.key}});if(!r.ok)throw 0;src=URL.createObjectURL(await r.blob())}
+  catch(e){const v=$('rcV');if(v)v.textContent='Чек не загрузился: нет связи с сервером или его ещё не отправили с другого телефона.';return}}
+ const v=$('rcV');if(v)v.innerHTML=`<img src="${src}" alt="Чек" style="max-width:100%;border-radius:10px">`}
+const rcBtn=id=>id?` <button type="button" class="b sm" data-rc="${esc(id)}" aria-label="Посмотреть чек">📎</button>`:'';
+document.addEventListener('click',e=>{const b=e.target.closest('[data-rc]');if(b){e.preventDefault();e.stopPropagation();showReceipt(b.dataset.rc)}},true);
+let rcData=null;
+const rcField=()=>`<div class="row-b" style="align-items:center;margin:4px 0 8px"><button type="button" class="b sm" id="rcAdd">📎 Прикрепить чек</button><span id="rcSt" class="hint"></span></div>`;
+function bindRc(){rcData=null;const b=$('rcAdd');if(!b)return;b.onclick=async()=>{const d=await pickReceipt();if(!d)return;rcData=d;
+ $('rcSt').innerHTML=`<img src="${d}" alt="" style="height:44px;border-radius:6px;vertical-align:middle"> ${Math.round(d.length*0.75/1024)} КБ`;b.textContent='📎 Заменить'}}
 
 /* ---------- навигация ---------- */
 let view='orders',curO=null,ordFilter='all',stockCat='all';
@@ -395,14 +426,14 @@ function rOrder(){
    <div class="fld"><label for="o_ip">Оплата установщику, $</label><input id="o_ip" data-k="instPay" data-n="1" type="number" min="0" step="0.01" value="${o.instPay||0}"></div></div>
    ${!insts.length?'<p class="hint">Добавьте бригаду в «Настройках».</p>':''}
    <div class="lbl" style="margin-top:4px">Расходы по заказу</div>
-   <div>${(o.exp||[]).map((x,i)=>`<div class="kv"><span>${esc(x.n)} · ${dStr(x.ts)}</span><span class="num">${money(x.s)} <button class="b sm" data-rmexp="${i}" aria-label="Удалить расход">×</button></span></div>`).join('')||'<p class="hint">Нет расходов</p>'}</div>
+   <div>${(o.exp||[]).map((x,i)=>`<div class="kv"><span>${esc(x.n)} · ${dStr(x.ts)}</span><span class="num">${money(x.s)}${rcBtn(x.rc)} <button class="b sm" data-rmexp="${i}" aria-label="Удалить расход">×</button></span></div>`).join('')||'<p class="hint">Нет расходов</p>'}</div>
    <button class="b sm mt" id="oExp">+ Расход (дорога, крепёж…)</button>
    ${o.doneNote||o.doneAt?`<div class="warn mt"><div class="g">✅ Установка завершена${o.doneAt?' '+tStr(o.doneAt):''}${o.doneBy?' · '+esc(o.doneBy):''}${o.doneNote?': '+esc(o.doneNote):''}</div></div>`:''}
   </div>
  </div><div class="stick">
   <div class="sum" id="oSum"></div>
   <div class="card"><h2>Оплаты клиента</h2>
-   <div>${(o.pays||[]).map((p,i)=>`<div class="kv"><span>${dStr(p.ts)}${p.note?' · '+esc(p.note):''}</span><span class="num">${money(p.s)} <button class="b sm" data-rmpay="${i}" aria-label="Удалить оплату">×</button></span></div>`).join('')||'<p class="hint">Оплат пока нет</p>'}</div>
+   <div>${(o.pays||[]).map((p,i)=>`<div class="kv"><span>${dStr(p.ts)}${p.note?' · '+esc(p.note):''}</span><span class="num">${money(p.s)}${rcBtn(p.rc)} <button class="b sm" data-rmpay="${i}" aria-label="Удалить оплату">×</button></span></div>`).join('')||'<p class="hint">Оплат пока нет</p>'}</div>
    ${o.status==='calc'||ro?'<p class="hint mt">Оплаты вносятся, когда заказ в процессе.</p>':'<button class="b p mt" id="oPay" style="width:100%">+ Получил деньги</button>'}
   </div>
   <div class="card"><div class="row-b" id="oActs">
@@ -441,8 +472,8 @@ $('v-order').addEventListener('click',e=>{const t=e.target;const o=curO;if(!o)re
  if(t.closest('#oAdd')){picker();return}
  if(t.dataset.rmpay!=null){confirmBtn(t,'Удалить?',()=>{o.pays.splice(+t.dataset.rmpay,1);flushOrder();rOrder()});return}
  if(t.dataset.rmexp!=null){confirmBtn(t,'Удалить?',()=>{o.exp.splice(+t.dataset.rmexp,1);flushOrder();rOrder()});return}
- if(t.closest('#oPay')){const c=oCalc(o);sheet('Получил деньги',`<div class="fld"><label for="f_s">Сумма, $</label><input id="f_s" name="s" type="number" min="0" step="0.01" inputmode="decimal" value="${c.debt||''}" required></div><div class="fld"><label for="f_n">Комментарий</label><input id="f_n" name="n" placeholder="Наличные, карта, предоплата…"></div><p class="hint">Долг сейчас: ${money(c.debt)}</p>`,f=>{const s=num(f.get('s'));if(!s)return false;o.pays=o.pays||[];o.pays.push({ts:now(),s,note:fv(f,'n')});flushOrder();rOrder();toast('Оплата записана')});return}
- if(t.closest('#oExp')){sheet('Расход по заказу',`<div class="fld"><label for="f_n">Что</label><input id="f_n" name="n" required placeholder="Бензин, крепёж, такси…"></div><div class="fld"><label for="f_s">Сумма, $</label><input id="f_s" name="s" type="number" min="0" step="0.01" inputmode="decimal" required></div>`,f=>{const s=num(f.get('s'));if(!s)return false;o.exp=o.exp||[];o.exp.push({ts:now(),n:fv(f,'n'),s});flushOrder();rOrder()});return}
+ if(t.closest('#oPay')){const c=oCalc(o);sheet('Получил деньги',`<div class="fld"><label for="f_s">Сумма, $</label><input id="f_s" name="s" type="number" min="0" step="0.01" inputmode="decimal" value="${c.debt||''}" required></div><div class="fld"><label for="f_n">Комментарий</label><input id="f_n" name="n" placeholder="Наличные, карта, предоплата…"></div>${rcField()}<p class="hint">Долг сейчас: ${money(c.debt)}</p>`,f=>{const s=num(f.get('s'));if(!s)return false;o.pays=o.pays||[];const p={ts:now(),s,note:fv(f,'n')};const rc=queueReceipt(rcData);if(rc)p.rc=rc;o.pays.push(p);flushOrder();rOrder();toast('Оплата записана')});bindRc();return}
+ if(t.closest('#oExp')){sheet('Расход по заказу',`<div class="fld"><label for="f_n">Что</label><input id="f_n" name="n" required placeholder="Бензин, крепёж, такси…"></div><div class="fld"><label for="f_s">Сумма, $</label><input id="f_s" name="s" type="number" min="0" step="0.01" inputmode="decimal" required></div>${rcField()}`,f=>{const s=num(f.get('s'));if(!s)return false;o.exp=o.exp||[];const x={ts:now(),n:fv(f,'n'),s};const rc=queueReceipt(rcData);if(rc)x.rc=rc;o.exp.push(x);flushOrder();rOrder()});bindRc();return}
  if(t.closest('#oQuote')){flushOrder();showQuote(o);return}
  if(t.closest('#oWork')){if(!o.lines.length){toast('Добавьте товары в заказ');return}
   const sm=stockMap();const short=o.lines.filter(l=>l.item in sm&&sm[l.item]<l.q);
@@ -638,7 +669,7 @@ function rBal(){
   <div class="card"><h2>Должники</h2>${debtors.map(o=>`<button class="it" data-o="${esc(o.id)}" style="margin-bottom:6px"><div><h3>${esc(o.obj||o.no)}</h3><div class="m">${esc(o.cli||'')}${o.tel?' · '+esc(o.tel):''}${o.doneAt?' · '+days(o.doneAt)+' дн. после установки':''}</div></div><div class="big num red">${money(oCalc(o).debt)}</div></button>`).join('')||'<p class="hint">Должников нет.</p>'}</div>
  </div><div>
   <div class="card"><h2>Касса</h2><div class="row-b"><button class="b d sm" data-cash="in">+ Приход денег</button><button class="b d sm" data-cash="out">− Расход</button><button class="b sm" data-cash="check">Пересчёт кассы</button></div>
-   <div class="mt">${ev.map(e=>`<div class="kv"><span>${dStr(e.ts)} · ${esc(e.n)}${e.first?' (начальный остаток)':''}${e.chk!=null&&e.diff?` <b class="red">(${money(e.diff)})</b>`:''}</span><span class="num">${e.chk!=null?'= '+money(e.chk):(e.s>0?'+':'')+money(e.s)}${e.id?` <button class="b sm" data-cdel="${esc(e.id)}" aria-label="Удалить">×</button>`:''}</span></div>`).join('')||'<p class="hint">Операций пока нет. Начните с «Пересчёт кассы» — впишите, сколько денег на руках.</p>'}</div></div>
+   <div class="mt">${ev.map(e=>`<div class="kv"><span>${dStr(e.ts)} · ${esc(e.n)}${e.first?' (начальный остаток)':''}${e.chk!=null&&e.diff?` <b class="red">(${money(e.diff)})</b>`:''}</span><span class="num">${e.chk!=null?'= '+money(e.chk):(e.s>0?'+':'')+money(e.s)}${rcBtn(e.rc)}${e.id?` <button class="b sm" data-cdel="${esc(e.id)}" aria-label="Удалить">×</button>`:''}</span></div>`).join('')||'<p class="hint">Операций пока нет. Начните с «Пересчёт кассы» — впишите, сколько денег на руках.</p>'}</div></div>
   <div class="card"><h2>Мне должны (дебет)</h2>${deb.map(entryRow).join('')+xDeb||'<p class="hint">Пусто</p>'}<button class="b sm mt" data-ent="debit">+ Добавить</button></div>
   <div class="card"><h2>Я должен (кредит)</h2>${cred.map(entryRow).join('')+xCred+extErr||'<p class="hint">Пусто</p>'}<button class="b sm mt" data-ent="credit">+ Добавить</button></div>
  </div></div>`;
@@ -647,9 +678,9 @@ $('v-bal').addEventListener('click',e=>{const t=e.target;
  const o=t.closest('[data-o]');if(o){openOrder(o.dataset.o);return}
  const c=t.closest('[data-cash]');if(c){const k=c.dataset.cash;const b=balance();
   sheet(k==='in'?'Приход денег':k==='out'?'Расход':'Пересчёт кассы',`${k==='check'?`<p class="hint" style="margin-bottom:8px">Посчитайте деньги на руках и впишите сумму. Программа сейчас считает: ${money(b.cash)}.</p>`:`<div class="fld"><label for="f_n">${k==='in'?'Откуда':'На что'}</label><input id="f_n" name="n" required placeholder="${k==='in'?'Начальный остаток, вклад, прочее':'Аренда, бензин, связь, зарплата…'}"></div>`}
-   <div class="fld"><label for="f_s">Сумма, $</label><input id="f_s" name="s" type="number" step="0.01" min="0" inputmode="decimal" required></div>`,
-   f=>{const s=nn(String(f.get('s')).replace(',','.'));if(k!=='check'&&!s)return false;put('cash',{id:newId('k'),kind:k,n:k==='check'?'Пересчёт кассы':fv(f,'n'),s,ts:now()},true);
-    if(k==='check'){const d=r2(s-b.cash);const first=!b.cc.last;toast(first?'Начальный остаток кассы записан':d?`Расхождение ${money(d)} — проверьте, не забыт ли ${d<0?'расход':'приход'}`:'Касса сходится')}rBal()});return}
+   <div class="fld"><label for="f_s">Сумма, $</label><input id="f_s" name="s" type="number" step="0.01" min="0" inputmode="decimal" required></div>${k==='check'?'':rcField()}`,
+   f=>{const s=nn(String(f.get('s')).replace(',','.'));if(k!=='check'&&!s)return false;const doc={id:newId('k'),kind:k,n:k==='check'?'Пересчёт кассы':fv(f,'n'),s,ts:now()};const rc=queueReceipt(rcData);if(rc)doc.rc=rc;put('cash',doc,true);
+    if(k==='check'){const d=r2(s-b.cash);const first=!b.cc.last;toast(first?'Начальный остаток кассы записан':d?`Расхождение ${money(d)} — проверьте, не забыт ли ${d<0?'расход':'приход'}`:'Касса сходится')}rBal()});bindRc();return}
  if(t.dataset.cdel){confirmBtn(t,'Удалить?',()=>{remove('cash',t.dataset.cdel);rBal()});return}
  const en=t.closest('[data-ent]'),ee=t.closest('[data-ee]');
  if(en||ee){const ex=ee?get('entry',t.closest('[data-en]').dataset.en):null;const kind=ex?ex.kind:en.dataset.ent;
