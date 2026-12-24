@@ -24,6 +24,7 @@ HB_CLIENT = os.environ.get("HISSOBOT_CLIENT", "Aziz Nano")
 HB_LABEL = os.environ.get("HISSOBOT_LABEL", "Olim ako")
 APK_META = os.path.join(FILES, "app.json")
 BUNDLE = os.path.join(FILES, "server-bundle.tar.gz")
+GH_REPO = os.environ.get("GITHUB_REPO", "dadamirzayev-source/nano-calc")
 
 KINDS = {"cat", "item", "move", "rev", "order", "inst", "entry", "cash", "set"}
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,60}$")
@@ -456,6 +457,40 @@ def hb_ext():
             v = kv_get(c, "hb_ext", "")
         HB["ext"] = json.loads(v) if v else None
     return HB["ext"]
+
+
+# ---------------------------------------------------------------- новые версии программы с GitHub
+def release_loop():
+    """Раз в 30 минут берёт последнюю версию APK из GitHub Releases и кладёт на сервер,
+    чтобы её видели все телефоны (и старые версии программы)."""
+    while True:
+        try:
+            req = urllib.request.Request(f"https://api.github.com/repos/{GH_REPO}/releases/latest",
+                                         headers={"Accept": "application/vnd.github+json", "User-Agent": "nano-calc"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                d = json.loads(r.read())
+            m = re.search(r"(\d+)$", str(d.get("tag_name") or ""))
+            asset = next((a for a in d.get("assets") or [] if str(a.get("name", "")).lower().endswith(".apk")), None)
+            if m and asset:
+                code = 100 + int(m.group(1))
+                cur = (app_meta() or {}).get("code", 0)
+                if code > cur:
+                    url = str(asset.get("browser_download_url") or "")
+                    if url.startswith(f"https://github.com/{GH_REPO}/"):
+                        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "nano-calc"}), timeout=120) as r:
+                            data = r.read()
+                        if data.startswith(b"PK") and len(data) < 80_000_000:
+                            os.makedirs(FILES, exist_ok=True)
+                            with open(APK + ".tmp", "wb") as fh:
+                                fh.write(data)
+                            os.replace(APK + ".tmp", APK)
+                            name = re.sub(r"[^0-9A-Za-z._-]", "", str(d.get("tag_name") or "")).lstrip("v")[:20]
+                            with open(APK_META, "w") as fh:
+                                json.dump({"code": code, "name": name, "ts": int(time.time() * 1000)}, fh)
+                            log("new app version from GitHub:", name)
+        except Exception as ex:  # noqa
+            log("release check:", ex)
+        time.sleep(1800)
 
 
 # ---------------------------------------------------------------- доступ устройств
@@ -1003,6 +1038,7 @@ if __name__ == "__main__":
         raise SystemExit("NANO_KEY не задан")
     init()
     threading.Thread(target=notify_worker, daemon=True).start()
+    threading.Thread(target=release_loop, daemon=True).start()
     if HB_PASSWORD:
         threading.Thread(target=hb_loop, daemon=True).start()
     if BOT_TOKEN:
