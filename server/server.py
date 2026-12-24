@@ -203,7 +203,7 @@ def calc_all(D):
         cams = sum(f(l.get("q")) for l in L if cat_svc(l.get("cat")))
         rate = f(o["svcRate"]) if o.get("svcRate") is not None else svc_default
         sub = goods + cams * rate
-        total = sub - sub * f(o.get("dsc")) / 100
+        total = sub - min(sub, sub * f(o.get("dsc")) / 100 + f(o.get("dscS")))
         buy = sum(f(l.get("q")) * f(l.get("buy")) for l in L)
         cost = buy + f(o.get("instPay")) + sum(f(e.get("s")) for e in o.get("exp") or [])
         paid = sum(f(p.get("s")) for p in o.get("pays") or [])
