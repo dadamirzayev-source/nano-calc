@@ -770,19 +770,26 @@ let upd=Object.assign({avail:false,code:0,name:'',url:'',checked:0,err:''},ls.ge
 function updAvail(){const v=myVer();return !!(v&&upd.code>v.code)}
 function myVer(){if(!NA||!NA.version)return null;const[c,n]=String(NA.version()).split('|');return{code:+c||0,name:n||''}}
 function updText(){const v=myVer();if(!v)return'Обновление работает в приложении на телефоне.';upd.avail=updAvail();
- return `Установлена версия ${v.name||v.code}.`+(upd.avail?` Доступна новая версия ${upd.name}.`:upd.err?` Не удалось проверить (${upd.err}).`:upd.checked?` Это последняя версия (проверено ${tStr(upd.checked)}).`:'')}
+ return `Установлена версия ${v.name||v.code}.`+(upd.avail?` Доступна новая версия ${upd.name}.`:upd.err?` Не удалось проверить (${upd.err}).`:upd.checked?` Это последняя версия${upd.name?' ('+upd.name+')':''}, проверено ${tStr(upd.checked)}.`:' Нажмите «Проверить обновления».')}
 async function checkUpdate(manual){
  const v=myVer();if(!v){if(manual)toast('Обновление работает в приложении на телефоне');return}
- try{if(!cfg.url||!cfg.key)throw new Error('нет связи с сервером');
-  const r=await fetch(cfg.url.replace(/\/+$/,'')+'/api/app',{headers:{'X-Key':cfg.key},cache:'no-store'});if(!r.ok)throw new Error('сервер '+r.status);
-  const d=await r.json();const code=+d.code||0;
-  upd={code,avail:code>v.code,name:String(d.name||'').slice(0,20),url:'',checked:now(),err:''};
- }catch(e){upd.err=e.name==='TypeError'?'нет интернета':String(e.message||'ошибка').slice(0,40);if(manual)toast('Не удалось проверить обновления')}
+ const btn=$('updBtn');if(btn){btn.disabled=true;btn.textContent='Проверяю…'}
+ let found=null,errs=[];
+ // 1) свой сервер (когда туда загружаются новые версии)
+ if(cfg.url&&cfg.key){try{const r=await fetch(cfg.url.replace(/\/+$/,'')+'/api/app',{headers:{'X-Key':cfg.key},cache:'no-store'});
+  if(r.ok){const d=await r.json();if(+d.code>0)found={code:+d.code,name:String(d.name||'').slice(0,20),url:'',src:'сервер'}}else errs.push('сервер '+r.status)}catch(e){errs.push('сервер недоступен')}}
+ // 2) GitHub, пока репозиторий открыт
+ try{const r=await fetch('https://api.github.com/repos/dadamirzayev-source/nano-calc/releases/latest',{headers:{Accept:'application/vnd.github+json'},cache:'no-store'});
+  if(r.ok){const d=await r.json();const m=String(d.tag_name||'').match(/(\d+)$/);const a=(d.assets||[]).find(x=>/\.apk$/i.test(x.name||''));const code=m&&a?100+(+m[1]):0;
+   if(code&&(!found||code>found.code))found={code,name:String(d.tag_name||'').replace(/^v/,''),url:String(a.browser_download_url||''),src:'GitHub'}}
+  else if(!found)errs.push('GitHub '+r.status)}catch(e){if(!found)errs.push(e.name==='TypeError'?'нет интернета':'GitHub недоступен')}
+ if(found)upd={code:found.code,avail:found.code>v.code,name:found.name,url:found.url,src:found.src,checked:now(),err:''};
+ else upd={...upd,err:errs.join(', ')||'нет данных о версиях',checked:now()};
  ls.set('nc-upd',upd);updBanner();if(view==='more')rMore();
- if(manual&&!upd.err)toast(upd.avail?`Доступна версия ${upd.name}`:'У вас последняя версия');
+ if(manual)toast(upd.err?'Не удалось проверить: '+upd.err:upd.avail?`Доступна версия ${upd.name}`:`У вас последняя версия (${v.name})`);
 }
-function doUpdate(){if(!cfg.url||!cfg.key){checkUpdate(true);return}
- sheet('Обновление до '+upd.name,`<ol style="padding-left:20px;margin:0;line-height:1.6"><li>Нажмите «Скачать» — начнётся загрузка (2,6 МБ).</li><li>Когда загрузка завершится, нажмите на уведомление <b>«Nano-calc: новая версия»</b> (или откройте файл в «Загрузках»).</li><li>Нажмите «Обновить». Все данные сохранятся.</li><li>Если Android спросит разрешение на установку — разрешите для «Загрузок»/«Файлов».</li></ol>`,()=>{NA.openUpdate(cfg.url.replace(/\/+$/,'')+'/api/app.apk',cfg.key)},'Скачать')}
+function doUpdate(){if(!upd.avail){checkUpdate(true);return}
+ sheet('Обновление до '+upd.name,`<ol style="padding-left:20px;margin:0;line-height:1.6"><li>Нажмите «Скачать» — начнётся загрузка (2,6 МБ).</li><li>Когда загрузка завершится, нажмите на уведомление <b>«Nano-calc: новая версия»</b> (или откройте файл в «Загрузках»).</li><li>Нажмите «Обновить». Все данные сохранятся.</li><li>Если Android спросит разрешение на установку — разрешите для «Загрузок»/«Файлов».</li></ol>`,()=>{if(upd.url)NA.openUpdate(upd.url,'');else NA.openUpdate(cfg.url.replace(/\/+$/,'')+'/api/app.apk',cfg.key)},'Скачать')}
 function updBanner(){let b=$('updBan');upd.avail=updAvail();const show=upd.avail;
  if(!show){if(b)b.remove();return}
  if(!b){b=document.createElement('button');b.id='updBan';b.className='it';b.style.cssText='margin:0 0 12px;border-color:var(--pri)';b.onclick=doUpdate;document.querySelector('main').prepend(b)}
