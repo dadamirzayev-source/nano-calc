@@ -491,8 +491,23 @@ $('qDl').onclick=async()=>{try{await saveFile(`KP-${shown.no}.html`,'text/html',
 /* ---------- СКЛАД ---------- */
 let stockQ='';
 function catOpts(sel){return cats().map(c=>`<option value="${esc(c.id)}"${c.id===sel?' selected':''}>${esc(c.n)}</option>`).join('')}
+const nkey=n=>String(n||'').toLowerCase().replace(/\s+/g,' ').trim();
+function dupGroups(){const g={};all('item').forEach(i=>{const k=nkey(i.n);(g[k]=g[k]||[]).push(i)});return Object.values(g).filter(x=>x.length>1)}
+function mergeDups(){
+ const sm=stockMap();let n=0;
+ const used=id=>all('move').filter(v=>v.item===id).length+all('rev').reduce((a,r)=>a+(r.lines||[]).filter(l=>l.item===id).length,0)+all('order').reduce((a,o)=>a+(o.lines||[]).filter(l=>l.item===id).length,0);
+ dupGroups().forEach(grp=>{
+  grp.sort((a,b)=>used(b.id)-used(a.id)||(+b.buy||0)-(+a.buy||0));const keep={...grp[0]};const ids=grp.slice(1).map(x=>x.id);
+  grp.slice(1).forEach(x=>{if(!(+keep.buy>0)&&+x.buy>0)keep.buy=x.buy;if(!(+keep.sell>0)&&+x.sell>0)keep.sell=x.sell;if(!get('cat',keep.cat)&&get('cat',x.cat))keep.cat=x.cat});
+  put('item',keep,true);
+  all('move').filter(v=>ids.includes(v.item)).forEach(v=>put('move',{...v,item:keep.id},true));
+  all('rev').filter(r=>(r.lines||[]).some(l=>ids.includes(l.item))).forEach(r=>put('rev',{...r,lines:r.lines.map(l=>ids.includes(l.item)?{...l,item:keep.id}:l)},true));
+  all('order').filter(o=>(o.lines||[]).some(l=>ids.includes(l.item))).forEach(o=>put('order',{...o,lines:o.lines.map(l=>ids.includes(l.item)?{...l,item:keep.id}:l)},true));
+  ids.forEach(id=>remove('item',id));n+=ids.length});
+ toast(n?`Объединено двойников: ${n}`:'Двойников нет');rStock();
+}
 function rStock(){
- const b=balance();const sm=b.sm;const q=stockQ.toLowerCase();
+ const b=balance();const sm=b.sm;const q=stockQ.toLowerCase();const dups=dupGroups();
  const items=all('item').filter(i=>(stockCat==='all'||i.cat===stockCat||(stockCat==='low'&&(sm[i.id]||0)<=0))&&(!q||i.n.toLowerCase().includes(q))).sort((a,b)=>a.n.localeCompare(b.n));
  const groups=stockCat==='all'?cats().map(c=>[c,items.filter(i=>i.cat===c.id)]).filter(g=>g[1].length):[[null,items]];
  const orphan=stockCat==='all'?items.filter(i=>!get('cat',i.cat)):[];if(orphan.length)groups.push([{n:'Без категории'},orphan]);
@@ -500,10 +515,11 @@ function rStock(){
  $('v-stock').innerHTML=`<div class="hd"><h2>Склад</h2><button class="b p" id="sNew">+ Товар</button></div>
  <div class="card sum" style="margin-bottom:12px"><div class="lbl">Стоимость склада по закупке</div><div class="huge num">${money(b.stock)}</div>
   <div class="kv"><span>По цене продажи</span><span class="num">${money(b.stockSell)}</span></div><div class="kv"><span>Позиций</span><span class="num">${all('item').length}</span></div></div>
+ ${dups.length?`<div class="warn" style="margin-bottom:12px"><div class="r">Найдены товары-двойники с одинаковым названием: ${dups.slice(0,4).map(g=>esc(g[0].n)+' ×'+g.length).join(', ')}${dups.length>4?'…':''}. Из-за этого у части из них показывается 0 шт.<br><button class="b sm mt" id="sMerge">Объединить двойники</button></div></div>`:''}
  <div class="row-b" style="margin-bottom:12px"><button class="b d" id="sIn">Приход товара</button><button class="b" id="sRev">Ревизия</button><button class="b" id="sCat">Категории</button></div>
  <div class="chips">${[['all','Все'],['low','Нет в наличии'],...cats().map(c=>[c.id,c.n])].map(([k,t])=>`<button data-sc="${esc(k)}" aria-pressed="${k===stockCat}">${esc(t)}</button>`).join('')}</div>
  <input id="sQ" type="search" placeholder="Поиск товара" value="${esc(stockQ)}" style="margin-bottom:10px">
- ${groups.map(([c,l])=>`${c?`<h3 style="font-size:14px;color:var(--mut);margin:14px 2px 6px">${esc(c.n)}</h3>`:''}<div class="list">${l.map(i=>{const s=sm[i.id]||0;return `<button class="it" data-item="${esc(i.id)}"><div><h3>${esc(i.n)}</h3><div class="m">закупка ${money(i.buy)} · продажа ${money(i.sell)}</div></div><div class="r"><div class="big num ${s<0?'red':s===0?'amb':''}">${s} ${esc(i.unit||'шт')}</div></div></button>`}).join('')}</div>`).join('')||'<div class="empty">Товаров нет. Нажмите «+ Товар».</div>'}
+ ${groups.map(([c,l])=>`${c?`<h3 style="font-size:14px;color:var(--mut);margin:14px 2px 6px">${esc(c.n)}</h3>`:''}<div class="list">${l.map(i=>{const s=sm[i.id]||0;const isDup=dups.some(g=>g.includes(i));return `<button class="it" data-item="${esc(i.id)}"${isDup?' style="border-color:var(--rec)"':''}><div><h3>${esc(i.n)}${isDup?' <span class="badge debt">двойник</span>':''}</h3><div class="m">закупка ${money(i.buy)} · продажа ${money(i.sell)}</div></div><div class="r"><div class="big num ${s<0?'red':s===0?'amb':''}">${s} ${esc(i.unit||'шт')}</div></div></button>`}).join('')}</div>`).join('')||'<div class="empty">Товаров нет. Нажмите «+ Товар».</div>'}
  ${revs.length?`<div class="card mt"><h2>Ревизии</h2>${revs.slice(0,10).map(r=>{const d=(r.lines||[]).filter(l=>l.fact!==l.sys);const sh=(r.lines||[]).reduce((a,l)=>a+((+l.fact||0)-(+l.sys||0))*(+(D.item[l.item]||{}).buy||0),0);return `<div class="kv"><span>${tStr(r.ts)} · расхождений: ${d.length}</span><span class="num ${sh<0?'red':''}">${money(sh)}</span></div>`}).join('')}</div>`:''}`;
 }
 $('v-stock').addEventListener('input',e=>{if(e.target.id==='sQ'){stockQ=e.target.value;const p=e.target.selectionStart;rStock();const i=$('sQ');i.focus();i.setSelectionRange(p,p)}});
@@ -513,12 +529,16 @@ $('v-stock').addEventListener('click',e=>{const t=e.target;
  if(t.closest('#sIn')){incomeSheet();return}
  if(t.closest('#sRev')){startRev();return}
  if(t.closest('#sCat')){catSheet();return}
+ if(t.closest('#sMerge')){confirmBtn(t.closest('button'),'Объединить? Количества и заказы сохранятся',mergeDups);return}
  const it=t.closest('[data-item]');if(it)itemSheet(it.dataset.item);
 });
 function itemSheet(id){
  const i=id?get('item',id):null;const sm=stockMap();
- const mv=id?all('move').filter(v=>v.item===id).sort((a,b)=>b.ts-a.ts).slice(0,8):[];
- const used=id?all('order').filter(o=>(o.status==='work'||o.status==='done')&&(o.lines||[]).some(l=>l.item===id)).sort((a,b)=>b.ts-a.ts).slice(0,8):[];
+ const hist=[];if(id){
+  all('move').filter(v=>v.item===id).forEach(v=>hist.push({ts:v.ts,q:+v.q||0,t:'Приход'+(v.note?' · '+v.note:'')}));
+  all('rev').forEach(r=>(r.lines||[]).filter(l=>l.item===id&&l.fact!==l.sys).forEach(l=>hist.push({ts:r.ts,q:(+l.fact||0)-(+l.sys||0),t:`Ревизия: было ${l.sys}, факт ${l.fact}`})));
+  all('order').filter(o=>o.status==='work'||o.status==='done').forEach(o=>{const q=(o.lines||[]).filter(l=>l.item===id).reduce((a,l)=>a+(+l.q||0),0);if(q)hist.push({ts:+o.workAt||o.ts,q:-q,t:'Заказ: '+(o.obj||o.no||'')+' ('+ST[o.status]+')',o:o.id})});
+  hist.sort((a,b)=>a.ts-b.ts);let run=0;hist.forEach(h=>{run=r2(run+h.q);h.run=run});hist.reverse()}
  sheet(i?'Товар':'Новый товар',`
   <div class="fld"><label for="f_cat">Категория</label><select id="f_cat" name="cat">${catOpts(i?i.cat:(stockCat!=='all'&&stockCat!=='low'?stockCat:'cam'))}</select></div>
   <div class="fld"><label for="f_n">Наименование</label><input id="f_n" name="n" required value="${esc(i?.n||'')}"></div>
@@ -528,14 +548,15 @@ function itemSheet(id){
   ${i?`<div class="fld"><label>Остаток</label><input disabled value="${sm[id]||0}"></div>`:`<div class="fld"><label for="f_q">Количество на складе</label><input id="f_q" name="q" type="number" min="0" step="any" inputmode="decimal" placeholder="0"></div>`}</div>
   ${i?'':`<label style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><input type="checkbox" name="cash" style="width:22px;min-height:22px"> Оплачено из кассы сейчас</label>`}
   ${i?`<p class="hint">Количество меняется через «Приход товара», заказы и ревизию.</p>
-  ${mv.length?`<div class="lbl mt">Приходы</div>${mv.map(v=>`<div class="kv"><span>${dStr(v.ts)}${v.note?' · '+esc(v.note):''}</span><span class="num">+${v.q} × ${money(v.buy)}</span></div>`).join('')}`:''}
-  ${used.length?`<div class="lbl mt">В заказах</div>${used.map(o=>`<div class="kv"><span>${esc(o.obj||o.no)}</span><span class="num">−${(o.lines.find(l=>l.item===id)||{}).q}</span></div>`).join('')}`:''}
+  <div class="lbl mt">История движения</div>
+  ${hist.length?`<table class="tbl"><tr><th>Дата</th><th>Запись</th><th class="n">±</th><th class="n">Остаток</th></tr>${hist.map(h=>`<tr${h.o?` data-ho="${esc(h.o)}" style="cursor:pointer"`:''}><td>${dStr(h.ts)}</td><td>${esc(h.t)}</td><td class="n ${h.q<0?'red':'okc'}">${h.q>0?'+':''}${h.q}</td><td class="n">${h.run}</td></tr>`).join('')}</table><p class="hint">Нажмите на заказ, чтобы открыть его.</p>`:'<p class="hint">Записей нет: товар ещё не приходовали. Количество внесите через «Приход товара» или «Ревизию».</p>'}
   <button type="button" class="b mt" id="fDel">Удалить товар</button>`:''}`,
   f=>{const n=fv(f,'n');if(!n)return false;const doc=i?{...i}:{id:newId('t')};
    Object.assign(doc,{n,cat:fv(f,'cat'),buy:num(f.get('buy')),sell:num(f.get('sell')),unit:fv(f,'unit')||'шт'});put('item',doc,true);
    if(!i){const q=num(f.get('q'));if(q)put('move',{id:newId('m'),item:doc.id,q,buy:doc.buy,ts:now(),pay:f.get('cash')?'cash':'none',note:'Начальный остаток'},true)}
    toast(i?'Сохранено':'Товар добавлен');rStock()});
  const d=$('fDel');if(d)d.onclick=()=>confirmBtn(d,'Точно удалить?',()=>{remove('item',id);closeSheet();toast('Товар удалён')});
+ $('sheet').onclick=e=>{const r=e.target.closest('[data-ho]');if(r){closeSheet();openOrder(r.dataset.ho)}};
 }
 function incomeSheet(){
  const items=all('item').sort((a,b)=>a.n.localeCompare(b.n));
@@ -575,7 +596,7 @@ function rRev(){
  const val=filled.reduce((a,l)=>a+(l.fact-l.sys)*(+(D.item[l.item]||{}).buy||0),0);
  $('v-rev').innerHTML=`<div class="hd"><button class="back" id="rBack">‹ Склад</button><h2 style="margin-left:6px">Ревизия</h2></div>
  <p class="hint" style="margin-bottom:10px">Посчитайте товар на складе и впишите фактическое количество. Пустое поле — «совпадает с программой».</p>
- <div class="card">${cats().map(c=>{const l=ls_.map((x,i)=>[x,i]).filter(([x])=>(D.item[x.item]||{}).cat===c.id);return l.length?`<div class="lbl" style="margin-top:6px">${esc(c.n)}</div>${l.map(([x,i])=>{const it=D.item[x.item];const d=x.fact!=null&&x.fact!==x.sys;return `<div class="ln" style="grid-template-columns:minmax(0,1fr) 90px 96px"><div class="nm">${esc(it.n)}<small>в программе: ${x.sys} ${esc(it.unit||'шт')}</small></div><div class="num ${d?(x.fact<x.sys?'red':'okc'):''}" style="text-align:right">${d?(x.fact>x.sys?'+':'')+r2(x.fact-x.sys):''}</div><input data-ri="${i}" type="number" min="0" step="any" inputmode="decimal" placeholder="${x.sys}" value="${x.fact??''}" aria-label="Факт: ${esc(it.n)}"></div>`}).join('')}`:''}).join('')||'<p class="empty">Нет товаров</p>'}</div>
+ <div class="card">${[...cats(),{id:'__none',n:'Без категории'}].map(c=>{const l=ls_.map((x,i)=>[x,i]).filter(([x])=>{const ct=(D.item[x.item]||{}).cat;return c.id==='__none'?!get('cat',ct):ct===c.id});return l.length?`<div class="lbl" style="margin-top:6px">${esc(c.n)}</div>${l.map(([x,i])=>{const it=D.item[x.item];const d=x.fact!=null&&x.fact!==x.sys;return `<div class="ln" style="grid-template-columns:minmax(0,1fr) 90px 96px"><div class="nm">${esc(it.n)}<small>в программе: ${x.sys} ${esc(it.unit||'шт')}</small></div><div class="num ${d?(x.fact<x.sys?'red':'okc'):''}" style="text-align:right">${d?(x.fact>x.sys?'+':'')+r2(x.fact-x.sys):''}</div><input data-ri="${i}" type="number" min="0" step="any" inputmode="decimal" placeholder="${x.sys}" value="${x.fact??''}" aria-label="Факт: ${esc(it.n)}"></div>`}).join('')}`:''}).join('')||'<p class="empty">Нет товаров</p>'}</div>
  <div class="sum mt"><div class="lbl">Итог ревизии</div><div class="huge num" id="rVal">${money(val)}</div><div class="kv"><span>Расхождений</span><span class="num" id="rCnt">${diff.length}</span></div></div>
  <div class="fld mt"><label for="rNote">Комментарий</label><input id="rNote" value="${esc(revDraft.note)}"></div>
  <button class="b p" id="rSave" style="width:100%">Сохранить ревизию и исправить остатки</button>`;
