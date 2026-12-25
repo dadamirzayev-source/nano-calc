@@ -353,6 +353,40 @@ def summary_text(save=False):
             lines.append(f"• {e(o.get('obj') or o.get('no') or '')}{' (' + e(who) + ')' if who else ''} — <b>{money(d)}</b>{dd}")
     else:
         lines.append("💸 Должников нет.")
+    # склад: закончились / заканчиваются
+    hist = set()
+    for v in D["move"].values():
+        hist.add(v.get("item"))
+    for r in D["rev"].values():
+        for l in r.get("lines") or []:
+            hist.add(l.get("item"))
+    for o in D["order"].values():
+        for l in o.get("lines") or []:
+            hist.add(l.get("item"))
+    min_def = f(D["set"].get("main", {}).get("minDef", 2)) if D["set"].get("main", {}).get("minDef") is not None else 2.0
+    out_l, low_l = [], []
+    for iid, it in D["item"].items():
+        if iid not in hist:
+            continue
+        q = r2(B["sm"].get(iid, 0))
+        unit = it.get("unit") or "шт"
+        mn = f(it["min"]) if it.get("min") not in (None, "") else (min_def if unit == "шт" else 0)
+        qs = int(q) if q == int(q) else q
+        if q <= 0:
+            out_l.append(f"• {e(it.get('n') or '')}" + (f" ({qs} {e(unit)})" if q < 0 else ""))
+        elif mn > 0 and q <= mn:
+            low_l.append(f"• {e(it.get('n') or '')} — осталось {qs} {e(unit)}")
+    lines.append("")
+    if out_l or low_l:
+        lines.append("📦 <b>Склад:</b>")
+        if out_l:
+            lines.append(f"Закончились ({len(out_l)}):")
+            lines += out_l[:25]
+        if low_l:
+            lines.append(f"Заканчиваются ({len(low_l)}):")
+            lines += low_l[:25]
+    else:
+        lines.append("📦 Склад: всего хватает.")
     lines.append("")
     if W:
         lines.append("⚠️ <b>Внимание:</b>")

@@ -244,6 +244,9 @@ function balance(){
  const ext=(meta.ext||[]).filter(x=>x.total!=null);let xd=0,xc=0;ext.forEach(x=>{if(x.total>0)xc+=x.total;else xd+=-x.total});
  return{cash:c.cash,stock,stockSell,debts,deb:deb+xd,cred:cred+xc,total:stock+debts+deb+xd-cred-xc,cc:c,sm,ext};
 }
+function itemMin(i){if(i.min!=null&&i.min!=='')return +i.min||0;return (i.unit||'шт')==='шт'?(SET().minDef??2):0}
+function hasHistory(){const h=new Set();all('move').forEach(v=>h.add(v.item));all('rev').forEach(r=>(r.lines||[]).forEach(l=>h.add(l.item)));all('order').forEach(o=>(o.lines||[]).forEach(l=>h.add(l.item)));return h}
+function lowStock(sm){const h=hasHistory();const out=[],low=[];all('item').forEach(i=>{if(!h.has(i.id))return;const q=sm[i.id]||0,mn=itemMin(i);if(q<=0)out.push(i);else if(mn>0&&q<=mn)low.push(i)});return{out,low}}
 function warnings(){
  const W=[];const b=balance();
  const neg=all('item').filter(i=>(b.sm[i.id]||0)<0);
@@ -261,6 +264,9 @@ function warnings(){
  const revs=all('rev').sort((a,b)=>b.ts-a.ts);const items=all('item');
  if(items.length&&(!revs.length||days(revs[0].ts)>30))W.push(['a',revs.length?`Последняя ревизия склада была ${days(revs[0].ts)} дн. назад.`:'Ревизию склада ещё не проводили.']);
  if(revs.length&&days(revs[0].ts)<=7){const sh=(revs[0].lines||[]).reduce((a,l)=>a+Math.max((+l.sys||0)-(+l.fact||0),0)*(+(D.item[l.item]||{}).buy||0),0);if(sh>0)W.push(['r',`Ревизия ${dStr(revs[0].ts)}: недостача на ${money(sh)}.`])}
+ const ls_=lowStock(b.sm);
+ if(ls_.out.length)W.push(['r',`Закончились на складе: ${ls_.out.slice(0,6).map(i=>i.n).join(', ')}${ls_.out.length>6?'…':''}.`]);
+ if(ls_.low.length)W.push(['a',`Заканчиваются: ${ls_.low.slice(0,6).map(i=>`${i.n} (${b.sm[i.id]} ${i.unit||'шт'})`).join(', ')}${ls_.low.length>6?'…':''}.`]);
  const nob=items.filter(i=>!(+i.buy>0)&&(b.sm[i.id]||0)>0);
  if(nob.length)W.push(['a',`Нет цены закупки у ${nob.length} товаров на складе — баланс занижен.`]);
  const low=items.filter(i=>+i.sell>0&&+i.buy>+i.sell);
@@ -529,7 +535,7 @@ function rStock(){
  <div class="row-b" style="margin-bottom:12px"><button class="b d" id="sIn">Приход товара</button><button class="b" id="sRev">Ревизия</button><button class="b" id="sCat">Категории</button></div>
  <div class="chips">${[['all','Все'],['low','Нет в наличии'],...cats().map(c=>[c.id,c.n])].map(([k,t])=>`<button data-sc="${esc(k)}" aria-pressed="${k===stockCat}">${esc(t)}</button>`).join('')}</div>
  <input id="sQ" type="search" placeholder="Поиск товара" value="${esc(stockQ)}" style="margin-bottom:10px">
- ${groups.map(([c,l])=>`${c?`<h3 style="font-size:14px;color:var(--mut);margin:14px 2px 6px">${esc(c.n)}</h3>`:''}<div class="list">${l.map(i=>{const s=sm[i.id]||0;const isDup=dups.some(g=>g.includes(i));return `<button class="it" data-item="${esc(i.id)}"${isDup?' style="border-color:var(--rec)"':''}><div><h3>${esc(i.n)}${isDup?' <span class="badge debt">двойник</span>':''}</h3><div class="m">закупка ${money(i.buy)} · продажа ${money(i.sell)}</div></div><div class="r"><div class="big num ${s<0?'red':s===0?'amb':''}">${s} ${esc(i.unit||'шт')}</div></div></button>`}).join('')}</div>`).join('')||'<div class="empty">Товаров нет. Нажмите «+ Товар».</div>'}
+ ${groups.map(([c,l])=>`${c?`<h3 style="font-size:14px;color:var(--mut);margin:14px 2px 6px">${esc(c.n)}</h3>`:''}<div class="list">${l.map(i=>{const s=sm[i.id]||0;const lowI=s>0&&itemMin(i)>0&&s<=itemMin(i);const isDup=dups.some(g=>g.includes(i));return `<button class="it" data-item="${esc(i.id)}"${isDup?' style="border-color:var(--rec)"':''}><div><h3>${esc(i.n)}${isDup?' <span class="badge debt">двойник</span>':''}</h3><div class="m">закупка ${money(i.buy)} · продажа ${money(i.sell)}</div></div><div class="r"><div class="big num ${s<0?'red':s===0||lowI?'amb':''}">${s} ${esc(i.unit||'шт')}</div>${lowI?'<span class="badge work">мало</span>':''}</div></button>`}).join('')}</div>`).join('')||'<div class="empty">Товаров нет. Нажмите «+ Товар».</div>'}
  ${revs.length?`<div class="card mt"><h2>Ревизии</h2>${revs.slice(0,10).map(r=>{const d=(r.lines||[]).filter(l=>l.fact!==l.sys);const sh=(r.lines||[]).reduce((a,l)=>a+((+l.fact||0)-(+l.sys||0))*(+(D.item[l.item]||{}).buy||0),0);return `<div class="kv"><span>${tStr(r.ts)} · расхождений: ${d.length}</span><span class="num ${sh<0?'red':''}">${money(sh)}</span></div>`}).join('')}</div>`:''}`;
 }
 $('v-stock').addEventListener('input',e=>{if(e.target.id==='sQ'){stockQ=e.target.value;const p=e.target.selectionStart;rStock();const i=$('sQ');i.focus();i.setSelectionRange(p,p)}});
@@ -555,14 +561,15 @@ function itemSheet(id){
   <div class="two"><div class="fld"><label for="f_buy">Цена закупки, $</label><input id="f_buy" name="buy" type="number" min="0" step="0.01" inputmode="decimal" value="${i?.buy??''}"></div>
   <div class="fld"><label for="f_sell">Цена продажи, $</label><input id="f_sell" name="sell" type="number" min="0" step="0.01" inputmode="decimal" value="${i?.sell??''}"></div></div>
   <div class="two"><div class="fld"><label for="f_unit">Единица</label><select id="f_unit" name="unit">${['шт','м','компл','упак'].map(u=>`<option${u===(i?.unit||'шт')?' selected':''}>${u}</option>`).join('')}</select></div>
-  ${i?`<div class="fld"><label>Остаток</label><input disabled value="${sm[id]||0}"></div>`:`<div class="fld"><label for="f_q">Количество на складе</label><input id="f_q" name="q" type="number" min="0" step="any" inputmode="decimal" placeholder="0"></div>`}</div>
+  <div class="fld"><label for="f_min">Мин. остаток (сводка предупредит)</label><input id="f_min" name="min" type="number" min="0" step="any" inputmode="decimal" placeholder="${(i?.unit||'шт')==='шт'?'по умолчанию '+(SET().minDef??2):'не задан'}" value="${i?.min??''}"></div></div>
+  <div class="two">${i?`<div class="fld"><label>Остаток</label><input disabled value="${sm[id]||0}"></div>`:`<div class="fld"><label for="f_q">Количество на складе</label><input id="f_q" name="q" type="number" min="0" step="any" inputmode="decimal" placeholder="0"></div>`}</div>
   ${i?'':`<label style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><input type="checkbox" name="cash" style="width:22px;min-height:22px"> Оплачено из кассы сейчас</label>`}
   ${i?`<p class="hint">Количество меняется через «Приход товара», заказы и ревизию.</p>
   <div class="lbl mt">История движения</div>
   ${hist.length?`<table class="tbl"><tr><th>Дата</th><th>Запись</th><th class="n">±</th><th class="n">Остаток</th></tr>${hist.map(h=>`<tr${h.o?` data-ho="${esc(h.o)}" style="cursor:pointer"`:''}><td>${dStr(h.ts)}</td><td>${esc(h.t)}</td><td class="n ${h.q<0?'red':'okc'}">${h.q>0?'+':''}${h.q}</td><td class="n">${h.run}</td></tr>`).join('')}</table><p class="hint">Нажмите на заказ, чтобы открыть его.</p>`:'<p class="hint">Записей нет: товар ещё не приходовали. Количество внесите через «Приход товара» или «Ревизию».</p>'}
   <button type="button" class="b mt" id="fDel">Удалить товар</button>`:''}`,
   f=>{const n=fv(f,'n');if(!n)return false;const doc=i?{...i}:{id:newId('t')};
-   Object.assign(doc,{n,cat:fv(f,'cat'),buy:num(f.get('buy')),sell:num(f.get('sell')),unit:fv(f,'unit')||'шт'});put('item',doc,true);
+   Object.assign(doc,{n,cat:fv(f,'cat'),buy:num(f.get('buy')),sell:num(f.get('sell')),unit:fv(f,'unit')||'шт'});{const mv=String(f.get('min')??'').trim();if(mv==='')delete doc.min;else doc.min=nn(mv.replace(',','.'))}put('item',doc,true);
    if(!i){const q=num(f.get('q'));if(q)put('move',{id:newId('m'),item:doc.id,q,buy:doc.buy,ts:now(),pay:f.get('cash')?'cash':'none',note:'Начальный остаток'},true)}
    toast(i?'Сохранено':'Товар добавлен');rStock()});
  const d=$('fDel');if(d)d.onclick=()=>confirmBtn(d,'Точно удалить?',()=>{remove('item',id);closeSheet();toast('Товар удалён')});
@@ -680,6 +687,7 @@ function rMore(){
  <div class="card"><h2>Вход в программу</h2><p class="hint" style="margin-bottom:10px">PIN-код${pinCfg&&pinCfg.bio?' и отпечаток пальца':''} при каждом открытии и после минуты в фоне.</p>
   <div class="row-b"><button class="b sm" id="pinChg">Изменить PIN</button>${bioOk()?`<button class="b sm ${pinCfg&&pinCfg.bio?'d':''}" id="pinBioT">${pinCfg&&pinCfg.bio?'Отпечаток: включён':'Включить вход по отпечатку'}</button>`:'<span class="hint">Отпечаток на этом телефоне недоступен.</span>'}</div></div>
  <div class="card"><h2>Категории товаров</h2><p class="hint" style="margin-bottom:8px">${cats().map(c=>esc(c.n)).join(', ')}</p><button class="b sm" id="mCat">Изменить категории</button></div>
+ <div class="card"><h2>Склад: предупреждение о малом остатке</h2><div class="fld"><label for="mMin">Предупреждать, когда штучного товара осталось не больше</label><input id="mMin" type="number" min="0" step="1" value="${SET().minDef??2}"></div><p class="hint">У отдельного товара можно задать свой минимум в его карточке (например, кабель — 50 м). Закончившиеся и заканчивающиеся товары будут в «Проверке» и в ежедневной сводке в Telegram.</p></div>
  <div class="card"><h2>Услуга по умолчанию</h2><div class="fld"><label for="mSvc">Монтаж, $ за камеру (для новых заказов)</label><input id="mSvc" type="number" min="0" step="0.01" value="${SET().svc??10}"></div></div>
  </div><div>
  <div class="card" id="srvCard"><h2>Сервер и синхронизация</h2>
@@ -698,7 +706,7 @@ function rMore(){
  </div></div></div>`;
  updStatus();
 }
-$('v-more').addEventListener('change',e=>{if(e.target.id==='mSvc'){put('set',{...SET(),svc:num(e.target.value)},true);toast('Сохранено')}});
+$('v-more').addEventListener('change',e=>{if(e.target.id==='mSvc'){put('set',{...SET(),svc:num(e.target.value)},true);toast('Сохранено')}if(e.target.id==='mMin'){put('set',{...SET(),minDef:nn(e.target.value)},true);toast('Сохранено')}});
 $('v-more').addEventListener('click',e=>{const t=e.target;
  if(t.id==='srvNow'){sync(true);return}
  if(t.id==='mCat'){catSheet();return}
