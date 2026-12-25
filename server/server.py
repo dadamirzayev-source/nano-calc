@@ -2,7 +2,7 @@
 """Сервер Nano-calc: хранит данные (склад, заказы, касса, баланс), синхронизирует телефоны,
 Telegram-бот для установщиков и ежедневная сводка владельцу.
 Только стандартная библиотека Python + SQLite. Слушает 127.0.0.1, наружу — через Caddy (HTTPS)."""
-import hashlib, hmac, html, json, os, queue, re, sqlite3, threading, time, urllib.request, urllib.error, uuid
+import hashlib, hmac, html, json, urllib.parse, os, queue, re, sqlite3, threading, time, urllib.request, urllib.error, uuid
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -25,6 +25,11 @@ HB_LABEL = os.environ.get("HISSOBOT_LABEL", "Olim ako")
 APK_META = os.path.join(FILES, "app.json")
 BUNDLE = os.path.join(FILES, "server-bundle.tar.gz")
 GH_REPO = os.environ.get("GITHUB_REPO", "dadamirzayev-source/nano-calc")
+DOMAIN = os.environ.get("NANO_DOMAIN", "").strip()
+PHOTOS = os.path.join(FILES, "photos")
+PH_RE = re.compile(r"^p[A-Za-z0-9]{8,40}$")
+APP_HTML = os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html")
+UNITS_UZ = {"шт": "dona", "м": "m", "компл": "komplekt", "упак": "qadoq"}
 
 KINDS = {"cat", "item", "move", "rev", "order", "inst", "entry", "cash", "set"}
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,60}$")
@@ -583,6 +588,104 @@ def device_revoke(prefix, chat):
     send(chat, f"🚫 Устройство отключено: {html.escape(r['name'])}. Данные на нём сотрутся при следующей связи." if r else "Устройство не найдено.")
 
 
+# ---------------------------------------------------------------- мини-приложение для бригады
+def tg_user(init_data):
+    """Проверка подписи initData из Telegram Mini App. Возвращает id пользователя Telegram или None."""
+    if not BOT_TOKEN or not init_data or len(init_data) > 8000:
+        return None
+    try:
+        d = dict(urllib.parse.parse_qsl(init_data, keep_blank_values=True, strict_parsing=True))
+    except ValueError:
+        return None
+    h = d.pop("hash", "")
+    dcs = "\n".join(f"{k}={v}" for k, v in sorted(d.items()))
+    secret = hmac.new(b"WebAppData", BOT_TOKEN.encode(), hashlib.sha256).digest()
+    if not h or not hmac.compare_digest(hmac.new(secret, dcs.encode(), hashlib.sha256).hexdigest(), h):
+        return None
+    try:
+        if time.time() - int(d.get("auth_date", "0")) > 7 * 86400:
+            return None
+        return int(json.loads(d.get("user", "{}")).get("id"))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def app_orders(uid):
+    with conn() as c:
+        inst = inst_by_chat(c, uid)
+        if not inst:
+            return {"error": "not_linked"}
+        out = []
+        now = time.time() * 1000
+        for r in c.execute("SELECT id,data FROM docs WHERE kind='order' AND del=0"):
+            o = json.loads(r["data"])
+            if o.get("inst") != inst["id"]:
+                continue
+            st = o.get("status")
+            if st == "work" or (st == "done" and now - f(o.get("doneAt")) < 3 * 86400000):
+                out.append({"id": r["id"], "no": o.get("no") or "", "obj": o.get("obj") or "", "addr": o.get("addr") or "",
+                            "cli": o.get("cli") or "", "tel": o.get("tel") or "", "note": o.get("note") or "",
+                            "status": st, "doneAt": o.get("doneAt") or 0, "ts": o.get("ts") or 0,
+                            "lines": [{"n": l.get("n") or "", "q": f(l.get("q")),
+                                       "u": UNITS_UZ.get(l.get("unit") or "шт", l.get("unit") or "")}
+                                      for l in o.get("lines") or [] if f(l.get("q")) > 0]})
+    out.sort(key=lambda x: (x["status"] != "work", -f(x["ts"])))
+    return {"name": inst.get("n") or "", "orders": out}
+
+
+def own_order(uid, oid):
+    with conn() as c:
+        inst = inst_by_chat(c, uid)
+        o = get_doc(c, "order", str(oid)) if inst and ID_RE.match(str(oid)) else None
+    if not o or o.get("inst") != inst["id"] or o.get("status") != "work":
+        return None, None
+    return inst, o
+
+
+def send_photos(chat, paths, caption):
+    if not paths:
+        return send(chat, caption)
+    b = uuid.uuid4().hex
+    media, parts = [], []
+    for i, pth in enumerate(paths[:10]):
+        item = {"type": "photo", "media": f"attach://f{i}"}
+        if i == 0:
+            item.update(caption=caption[:1000], parse_mode="HTML")
+        media.append(item)
+        with open(pth, "rb") as fh:
+            data = fh.read()
+        parts.append(f"--{b}\r\nContent-Disposition: form-data; name=\"f{i}\"; filename=\"f{i}.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".encode() + data + b"\r\n")
+    head = [f"--{b}\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n{chat}\r\n".encode(),
+            f"--{b}\r\nContent-Disposition: form-data; name=\"media\"\r\n\r\n{json.dumps(media)}\r\n".encode()]
+    req = urllib.request.Request(f"{TG_API}/bot{BOT_TOKEN}/sendMediaGroup", data=b"".join(head + parts) + f"--{b}--\r\n".encode(),
+                                 headers={"Content-Type": f"multipart/form-data; boundary={b}"})
+    try:
+        urllib.request.urlopen(req, timeout=120).read()
+    except (urllib.error.URLError, OSError) as ex:
+        log("sendMediaGroup error", ex)
+        send(chat, caption)
+
+
+def app_done(uid, oid, note, photos):
+    with LOCK:
+        inst, o = own_order(uid, oid)
+        if not o:
+            return {"error": "not_active"}
+        ph = [p for p in (photos or [])[:12] if isinstance(p, str) and PH_RE.match(p)
+              and os.path.exists(os.path.join(PHOTOS, o["id"], p + ".jpg"))]
+        note = str(note or "").strip()[:1000]
+        o.update(status="done", doneAt=int(time.time() * 1000), doneNote=note, doneBy=inst.get("n") or "o'rnatuvchi", photos=ph)
+        with conn() as c:
+            server_put(c, "order", o)
+            c.execute("DELETE FROM sent WHERE order_id=?", (o["id"],))
+    cap = (f"✅ <b>{html.escape(inst.get('n') or '')}</b> завершил установку: {html.escape(o.get('obj') or o.get('no') or '')}"
+           + (f"\n💬 {html.escape(note)}" if note else "") + (f"\n📷 Фото: {len(ph)}" if ph else ""))
+    paths = [os.path.join(PHOTOS, o["id"], p + ".jpg") for p in ph]
+    for a in ADMINS:
+        threading.Thread(target=send_photos, args=(a, paths, cap), daemon=True).start()
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------- Telegram
 def tg(method, **params):
     if not BOT_TOKEN:
@@ -643,18 +746,18 @@ def order_text(o, title):
     e = html.escape
     L = [f"{title} <b>{e(o.get('no') or '')}</b>"]
     if o.get("obj"):
-        L.append(f"📍 Объект: {e(o['obj'])}")
+        L.append(f"📍 Obyekt: {e(o['obj'])}")
     who = " · ".join(x for x in (o.get("cli"), o.get("tel")) if x)
     if who:
-        L.append(f"👤 Клиент: {e(who)}")
+        L.append(f"👤 Mijoz: {e(who)}")
     if o.get("addr"):
-        L.append(f"🏠 Адрес: {e(o['addr'])}")
+        L.append(f"🏠 Manzil: {e(o['addr'])}")
     L.append("")
-    L.append("📦 <b>Забрать со склада:</b>")
+    L.append("📦 <b>Ombordan olish:</b>")
     items = [l for l in o.get("lines") or [] if f(l.get("q")) > 0]
     for l in items:
         q = f(l.get("q"))
-        L.append(f"• {e(l.get('n') or '')} — {int(q) if q == int(q) else q} {e(l.get('unit') or 'шт')}")
+        L.append(f"• {e(l.get('n') or '')} — {int(q) if q == int(q) else q} {e(UNITS_UZ.get(l.get('unit') or 'шт', l.get('unit') or ''))}")
     if not items:
         L.append("• —")
     if o.get("note"):
@@ -663,7 +766,9 @@ def order_text(o, title):
 
 
 def done_kb(oid):
-    return {"inline_keyboard": [[{"text": "✅ Установка завершена", "callback_data": f"done:{oid}"}]]}
+    if DOMAIN:
+        return {"inline_keyboard": [[{"text": "📋 Buyurtmani ochish", "web_app": {"url": f"https://{DOMAIN}/app?o={oid}"}}]]}
+    return {"inline_keyboard": [[{"text": "✅ O'rnatish tugadi", "callback_data": f"done:{oid}"}]]}
 
 
 def order_hash(o):
@@ -683,16 +788,16 @@ def process_order(oid):
         if s and s["inst"] == o.get("inst") and s["hash"] == h:
             return
         if s and s["inst"] != o.get("inst") and s["chat"]:
-            send(s["chat"], f"↩️ Заказ <b>{html.escape(o.get('no') or '')}</b> снят с вас.")
-        title = "✏️ Заказ изменён" if s and s["inst"] == o.get("inst") else "🆕 Новый заказ"
+            send(s["chat"], f"↩️ <b>{html.escape(o.get('no') or '')}</b> buyurtmasi sizdan olindi.")
+        title = "✏️ Buyurtma o'zgardi" if s and s["inst"] == o.get("inst") else "🆕 Yangi buyurtma"
         send(chat, order_text(o, title), reply_markup=done_kb(oid))
         with LOCK, conn() as c:
             c.execute("INSERT OR REPLACE INTO sent VALUES(?,?,?,?)", (oid, o.get("inst"), chat, h))
         return
     if s:
         if s["chat"] and (not o or o.get("status") in ("cancel", "calc") or o.get("inst") != s["inst"]):
-            what = "отменён" if (not o or o.get("status") == "cancel") else "снят с вас"
-            send(s["chat"], f"❌ Заказ <b>{html.escape((o or {}).get('no') or '')}</b> {what}.")
+            what = "bekor qilindi" if (not o or o.get("status") == "cancel") else "sizdan olindi"
+            send(s["chat"], f"❌ <b>{html.escape((o or {}).get('no') or '')}</b> buyurtmasi {what}.")
         with LOCK, conn() as c:
             c.execute("DELETE FROM sent WHERE order_id=?", (oid,))
 
@@ -736,9 +841,9 @@ def send_orders(chat, iid):
     with LOCK, conn() as c:
         L = active_orders(c, iid)
     if not L:
-        send(chat, "Активных заказов нет.")
+        send(chat, "Hozircha faol buyurtmalar yo'q.")
     for o in L:
-        send(chat, order_text(o, "🔧 Заказ"), reply_markup=done_kb(o["id"]))
+        send(chat, order_text(o, "🔧 Buyurtma"), reply_markup=done_kb(o["id"]))
 
 
 def handle(u):
@@ -760,10 +865,10 @@ def handle(u):
                 if ok:
                     c.execute("INSERT OR REPLACE INTO state VALUES(?,?)", (chat, oid))
             if ok:
-                send(chat, f"Заказ <b>{html.escape(o.get('no') or '')}</b>: напишите короткий комментарий об установке "
-                           f"(что сделано, замечания). Если нечего добавить — отправьте «-».")
+                send(chat, f"<b>{html.escape(o.get('no') or '')}</b>: o'rnatish haqida qisqa izoh yozing "
+                           f"(nima qilindi, kamchiliklar). Qo'shimcha yo'q bo'lsa «-» yuboring.")
             else:
-                send(chat, "Этот заказ уже не активен или закреплён не за вами.")
+                send(chat, "Bu buyurtma faol emas yoki sizga biriktirilmagan.")
         return
     m = u.get("message")
     if not m:
@@ -801,15 +906,15 @@ def handle(u):
                 c.execute("UPDATE sent SET chat=? WHERE inst=?", (chat, found["id"]))
         if found:
             name = html.escape(found.get("n") or "")
-            send(chat, f"Готово, {name}! Вы подключены к Nano-calc.\nСюда будут приходить ваши заказы: что забрать со склада и куда ехать.\n/zakazy — активные заказы.",
+            send(chat, f"Tayyor, {name}! Siz Nano-calc'ga ulandingiz.\nBuyurtmalaringiz shu yerga keladi: ombordan nima olish va qayerga borish.\nPastdagi «Buyurtmalar» tugmasini bosing.",
                  reply_markup={"remove_keyboard": True})
             if old and old != chat:
-                send(old, "Ваш аккаунт Nano-calc подключён на другом Telegram. Здесь заказы больше приходить не будут.")
+                send(old, "Nano-calc hisobingiz boshqa Telegram'ga ulandi. Bu yerga buyurtmalar endi kelmaydi.")
             for a in ADMINS:
                 send(a, f"🔗 Установщик <b>{name}</b> подключился к боту по ссылке.")
             send_orders(chat, found["id"])
         else:
-            send(chat, "Ссылка недействительна. Попросите у владельца новую ссылку.")
+            send(chat, "Havola eskirgan. Egasidan yangi havola so'rang.")
         return
     if "contact" in m:
         ct = m["contact"]
@@ -829,20 +934,20 @@ def handle(u):
                 found["chat"] = chat
                 server_put(c, "inst", found)
         if found:
-            send(chat, f"Готово, {html.escape(found.get('n') or '')}! Вы подключены к Nano-calc.\n"
-                       f"Сюда будут приходить ваши заказы. /zakazy — активные заказы.", reply_markup={"remove_keyboard": True})
+            send(chat, f"Tayyor, {html.escape(found.get('n') or '')}! Siz Nano-calc'ga ulandingiz.\n"
+                       f"Buyurtmalaringiz shu yerga keladi. Pastdagi «Buyurtmalar» tugmasini bosing.", reply_markup={"remove_keyboard": True})
             for a in ADMINS:
                 send(a, f"🔗 Установщик <b>{html.escape(found.get('n') or '')}</b> подключился к боту.")
             send_orders(chat, found["id"])
         else:
-            send(chat, "Ваш номер не найден в бригаде. Попросите владельца добавить вас в Nano-calc (Настройки → Бригада установщиков) с этим номером, потом отправьте номер ещё раз.")
+            send(chat, "Raqamingiz brigadada topilmadi. Egasidan sizni Nano-calc'ga shu raqam bilan qo'shishini so'rang, keyin raqamni qayta yuboring.")
         return
     with LOCK, conn() as c:
         inst = inst_by_chat(c, chat)
         st = c.execute("SELECT order_id FROM state WHERE chat=?", (chat,)).fetchone()
     if not inst:
-        send(chat, "Здравствуйте! Чтобы получать заказы, откройте ссылку-приглашение от владельца или отправьте свой номер кнопкой ниже.",
-             reply_markup={"keyboard": [[{"text": "📱 Отправить мой номер", "request_contact": True}]],
+        send(chat, "Assalomu alaykum! Buyurtmalarni olish uchun egasi yuborgan havolani oching yoki pastdagi tugma bilan raqamingizni yuboring.",
+             reply_markup={"keyboard": [[{"text": "📱 Raqamimni yuborish", "request_contact": True}]],
                            "resize_keyboard": True, "one_time_keyboard": True})
         return
     if st and text and not text.startswith("/"):
@@ -856,12 +961,12 @@ def handle(u):
                 server_put(c, "order", o)
                 c.execute("DELETE FROM sent WHERE order_id=?", (o["id"],))
         if ok:
-            send(chat, f"✅ Спасибо! Заказ <b>{html.escape(o.get('no') or '')}</b> отмечен как завершённый.")
+            send(chat, f"✅ Rahmat! <b>{html.escape(o.get('no') or '')}</b> buyurtmasi bajarildi deb belgilandi.")
             for a in ADMINS:
                 send(a, f"✅ <b>{html.escape(inst.get('n') or '')}</b> завершил установку: "
                         f"{html.escape(o.get('obj') or o.get('no') or '')}" + (f"\n💬 {html.escape(note)}" if note else ""))
         else:
-            send(chat, "Заказ уже не активен.")
+            send(chat, "Buyurtma faol emas.")
         return
     send_orders(chat, inst["id"])
 
@@ -874,7 +979,9 @@ def bot_loop():
             time.sleep(15)
     BOT_NAME[0] = me.get("username") or ""
     log("bot @" + BOT_NAME[0])
-    tg("setMyCommands", commands=[{"command": "zakazy", "description": "Мои активные заказы"},
+    if DOMAIN:
+        tg("setChatMenuButton", menu_button={"type": "web_app", "text": "Buyurtmalar", "web_app": {"url": f"https://{DOMAIN}/app"}})
+    tg("setMyCommands", commands=[{"command": "zakazy", "description": "Mening buyurtmalarim"},
                                   {"command": "svodka", "description": "Сводка (для владельца)"},
                                   {"command": "apk", "description": "Файл программы (для владельца)"},
                                   {"command": "devices", "description": "Телефоны с доступом (для владельца)"}])
@@ -947,6 +1054,38 @@ class H(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path in ("/api/ping", "/"):
             return self._send(200, {"ok": True, "app": "nano-calc", "v": 3})
+        if path in ("/app", "/app/"):
+            try:
+                with open(APP_HTML, "rb") as fh:
+                    data = fh.read()
+            except OSError:
+                return self._send(404, {"error": "no app"})
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if path.startswith("/api/photo/"):
+            if not self._key_ok():
+                return self._send(401, {"error": "bad key"})
+            parts = path.split("/")
+            if len(parts) != 5 or not ID_RE.match(parts[3]) or not PH_RE.match(parts[4]):
+                return self._send(404, {"error": "no photo"})
+            fp = os.path.join(PHOTOS, parts[3], parts[4] + ".jpg")
+            if not os.path.exists(fp):
+                return self._send(404, {"error": "no photo"})
+            with open(fp, "rb") as fh:
+                data = fh.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "private, max-age=31536000")
+            self._cors()
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path == "/api/app":
             if not self._key_ok():
                 return self._send(401, {"error": "bad key"})
@@ -1009,6 +1148,41 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0]
+        if path == "/api/tg/photo":
+            uid = tg_user(self.headers.get("X-Init", ""))
+            size = int(self.headers.get("Content-Length") or 0)
+            if not uid:
+                return self._send(401, {"error": "auth"})
+            if size <= 0 or size > 700_000:
+                return self._send(413, {"error": "size"})
+            data = self.rfile.read(size)
+            inst, o = own_order(uid, self.headers.get("X-Order", ""))
+            if not o:
+                return self._send(400, {"error": "not_active"})
+            if not data.startswith(b"\xff\xd8"):
+                return self._send(400, {"error": "not jpeg"})
+            d = os.path.join(PHOTOS, o["id"])
+            os.makedirs(d, exist_ok=True)
+            if len(os.listdir(d)) >= 30:
+                return self._send(400, {"error": "too many"})
+            pid = "p" + uuid.uuid4().hex[:16]
+            with open(os.path.join(d, pid + ".jpg"), "wb") as fh:
+                fh.write(data)
+            return self._send(200, {"id": pid})
+        if path in ("/api/tg/orders", "/api/tg/done"):
+            try:
+                size = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(min(size, 100_000)) or b"{}")
+                if not isinstance(body, dict):
+                    raise ValueError
+            except (ValueError, json.JSONDecodeError):
+                return self._send(400, {"error": "bad request"})
+            uid = tg_user(str(body.get("init") or ""))
+            if not uid:
+                return self._send(401, {"error": "auth"})
+            if path == "/api/tg/orders":
+                return self._send(200, app_orders(uid))
+            return self._send(200, app_done(uid, body.get("order"), body.get("note"), body.get("photos")))
         if path not in ("/api/sync", "/api/pair/start", "/api/pair/status"):
             return self._send(404, {"error": "not found"})
         try:

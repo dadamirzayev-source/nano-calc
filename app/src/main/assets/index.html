@@ -398,6 +398,7 @@ function rOrder(){
    <div>${(o.exp||[]).map((x,i)=>`<div class="kv"><span>${esc(x.n)} · ${dStr(x.ts)}</span><span class="num">${money(x.s)} <button class="b sm" data-rmexp="${i}" aria-label="Удалить расход">×</button></span></div>`).join('')||'<p class="hint">Нет расходов</p>'}</div>
    <button class="b sm mt" id="oExp">+ Расход (дорога, крепёж…)</button>
    ${o.doneNote||o.doneAt?`<div class="warn mt"><div class="g">✅ Установка завершена${o.doneAt?' '+tStr(o.doneAt):''}${o.doneBy?' · '+esc(o.doneBy):''}${o.doneNote?': '+esc(o.doneNote):''}</div></div>`:''}
+   ${(o.photos||[]).length?`<div class="lbl mt">Фото работы (${o.photos.length})</div><div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:6px">${o.photos.map(p=>`<button type="button" data-wp="${esc(p)}" style="aspect-ratio:1/1;border:0;border-radius:10px;background:var(--soft);padding:0;overflow:hidden"><span class="hint">…</span></button>`).join('')}</div>`:''}
   </div>
  </div><div class="stick">
   <div class="sum" id="oSum"></div>
@@ -413,8 +414,16 @@ function rOrder(){
    ${o.status==='cancel'?'<button class="b" id="oRestore">Восстановить</button>':`<button class="b" id="oCancel">${o.status==='calc'?'Удалить':'Отменить заказ'}</button>`}
   </div></div>
  </div></div>`;
- updOrderSum();
+ updOrderSum();loadWorkPhotos();
 }
+const wpCache={};
+async function loadWorkPhotos(){
+ if(!curO||!(curO.photos||[]).length||!cfg.url||!cfg.key)return;
+ for(const p of curO.photos){const b=document.querySelector(`[data-wp="${p}"]`);if(!b)continue;
+  if(!wpCache[p]){try{const r=await fetch(cfg.url.replace(/\/+$/,'')+'/api/photo/'+encodeURIComponent(curO.id)+'/'+encodeURIComponent(p),{headers:{'X-Key':cfg.key}});if(!r.ok)throw 0;wpCache[p]=URL.createObjectURL(await r.blob())}catch(e){b.innerHTML='<span class="hint">нет связи</span>';continue}}
+  b.innerHTML=`<img src="${wpCache[p]}" alt="Фото работы" style="width:100%;height:100%;object-fit:cover;display:block">`}
+}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-wp]');if(!b||!wpCache[b.dataset.wp])return;sheet('Фото работы',`<img src="${wpCache[b.dataset.wp]}" alt="Фото работы" style="max-width:100%;border-radius:10px">`,null)});
 function updOrderSum(){
  if(view!=='order'||!curO)return;const c=oCalc(curO);const e=$('oSum');if(!e)return;
  e.innerHTML=`<div class="lbl">Итого по заказу</div><div class="huge num">${money(c.total)}</div>

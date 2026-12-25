@@ -6,10 +6,10 @@ B=/var/lib/nano-calc/files/server-bundle.tar.gz
 D=/opt/nano-calc/server
 [ -f "$B" ] || { echo "Файл обновления не найден: $B"; exit 1; }
 T=$(mktemp -d)
-tar -xzf "$B" -C "$T" server.py get.sh update.sh backup.sh nano-calc.service
+tar -xzf "$B" -C "$T" server.py get.sh update.sh backup.sh nano-calc.service miniapp.html
 python3 -m py_compile "$T/server.py"
 cp "$D/server.py" "$D/server.py.bak" 2>/dev/null || true
-for f in server.py get.sh update.sh backup.sh nano-calc.service; do install -m 0644 "$T/$f" "$D/$f"; done
+for f in server.py get.sh update.sh backup.sh nano-calc.service miniapp.html; do install -m 0644 "$T/$f" "$D/$f"; done
 chmod +x "$D/get.sh" "$D/update.sh" "$D/backup.sh"
 cp "$D/nano-calc.service" /etc/systemd/system/nano-calc.service
 systemctl daemon-reload
